@@ -5,7 +5,8 @@
 Vertex is an experimental framework with interchangeable CPU, language, and
 grammar components. Its assembler, **osasm**, translates KASM (Ken's Assembly
 Language) to raw binary using a runtime-loaded CPU plugin. The x86 plugin can
-encode and decode short, 16-bit near, and 16-bit far jumps.
+encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
+supports immediate far jumps in 16-bit mode.
 
 ## What exists today
 
@@ -136,14 +137,17 @@ deferred jump fixup errors.
 ## x86 jumps and fixups
 
 A label records the current output byte offset and emits zero bytes. It can
-appear on its own line or before a statement. The near and far encodings below
-assume 16-bit x86 code.
+appear on its own line or before a statement.
 
-| KASM syntax | Bytes | Target |
-| --- | --- | --- |
-| `jmp label` | `EB` + one byte | Signed displacement from the end of the jump, `-128` to `127` |
-| `jmp near label` | `E9` + two bytes | Signed displacement from the end of the jump, `-32768` to `32767` |
-| `jmp far segment:offset` | `EA` + two offset bytes + two segment bytes | Explicit address with two unsigned 16-bit fields |
+| KASM syntax | x86 mode | Bytes | Target |
+| --- | --- | --- | --- |
+| `jmp label` | All three | `EB` + one byte | Signed displacement from the end of the jump, `-128` to `127` |
+| `jmp near label` | 16-bit | `E9` + two bytes | Signed displacement from the end of the jump, `-32768` to `32767` |
+| `jmp near label` | 32- and 64-bit | `E9` + four bytes | Signed displacement from the end of the jump, `-2147483648` to `2147483647` |
+| `jmp far segment:offset` | 16-bit | `EA` + two offset bytes + two segment bytes | Explicit address with two unsigned 16-bit fields |
+
+The x86 CPU passes its mode to both codecs. The plugin factory creates the CPU
+in 16-bit mode, which is the mode the CLI currently uses.
 
 For a far jump, KASM parses both numeric fields with `parse_word()` and passes
 a `FarOperand` directly to the encoder. Each field is written low byte first.
@@ -153,8 +157,9 @@ For example, `jmp far 0x1234:0x5678` emits `EA 78 56 34 12` and decodes as
 Short and near jumps use the same label-fixup process.
 
 1. `collect_jump()` selects the encoder key `jmp` or `jmp near` and passes
-   `RelativeOperand{0}`. The x86 plugin emits `EB 00` or `E9 00 00`. The
-   collector saves the start offset, end offset, and selected key in a `Fixup`.
+   `RelativeOperand{0}`. The x86 plugin emits the opcode and a zero displacement
+   of the selected width. The collector saves the start offset, end offset,
+   and selected key in a `Fixup`.
 2. After collecting all statements, `resolve_jump_fixups()` looks up each
    target in the symbol table and computes `target.offset - fixup.next_offset`.
    The resolver calculates the magnitude before applying the sign so a backward
@@ -178,7 +183,7 @@ assembly. The x86 encoder helper owns the opcode and displacement range.
 | `source_span` | Source range of the jump statement, available for diagnostics |
 | `encoder_key` | Encoder table entry for the selected form. Defaults to `jmp` |
 
-This program emits `E9 01 00 90 EA 78 56 34 12 EB F5`.
+In 16-bit mode, this program emits `E9 01 00 90 EA 78 56 34 12 EB F5`.
 
 ```asm
 start:
@@ -304,6 +309,16 @@ The `osasm_x86_encoding_test` checks the short and near jump encodings at both
 displacement limits, among other x86 instruction and failure cases. The
 far-jump example above gives the expected bytes for an explicit address.
 
+The `osasm_x86_mode_test` assembles [`examples/x86_modes.asm`](examples/x86_modes.asm)
+in all three modes and prints the emitted bytes. It checks forward and backward
+fixups, near-jump round trips and signed limits, truncated input, and the
+immediate far-jump restriction.
+
+```powershell
+cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_mode_test$'
+```
+
 ### x86 decoding round trip
 
 The `osasm_x86_decode_test` assembles [examples/decode.asm](examples/decode.asm)
@@ -329,8 +344,8 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 ```
 
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (`mov reg8, imm8`), `EB`
-(short jump), `E9` (16-bit near jump), and `EA` (16-bit far jump). Short and
-near jumps print a signed displacement. Far jumps print `segment:offset` in
+(short jump), `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
+Short and near jumps print a signed displacement. Far jumps print `segment:offset` in
 decimal. Each successful call writes one instruction and advances the byte
 offset. Unknown opcodes, truncated instructions, and end of input return
 `false` and preserve the offset and text. Disassembly is currently available

@@ -1,0 +1,148 @@
+#include "kasmlang/grammar.h"
+
+// Mode selection is private to the x86 plugin.
+#include "x86_cpu.cpp"
+
+#include <cstdint>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using Bytes = std::vector<std::uint8_t>;
+
+std::string hex_bytes(const Bytes &bytes)
+{
+    std::ostringstream output;
+    output << std::hex << std::uppercase << std::setfill('0');
+    const char *separator = "";
+    for (const auto byte : bytes)
+    {
+        output << separator << std::setw(2) << static_cast<unsigned>(byte);
+        separator = " ";
+    }
+    return output.str();
+}
+
+bool near_jump_round_trip(X86Cpu &cpu, std::int64_t displacement, const Bytes &expected)
+{
+    Bytes bytes;
+    if (!cpu.encoder()->encode(*cpu.register_file(), "jmp near", {RelativeOperand{displacement}}, bytes) ||
+        bytes != expected)
+    {
+        std::cerr << "Near displacement " << displacement << " produced " << hex_bytes(bytes)
+                  << ", expected " << hex_bytes(expected) << '\n';
+        return false;
+    }
+
+    auto *decoder = cpu.decoder();
+    std::size_t offset = 0;
+    std::string text;
+    if (!decoder->decode(*cpu.register_file(), bytes, offset, text) || offset != bytes.size() ||
+        text != "jmp near relative " + std::to_string(displacement))
+    {
+        std::cerr << "Near jump did not round-trip: " << hex_bytes(bytes) << '\n';
+        return false;
+    }
+
+    bytes.pop_back();
+    offset = 0;
+    return !decoder->decode(*cpu.register_file(), bytes, offset, text) && offset == 0 &&
+           text == "jmp near relative " + std::to_string(displacement);
+}
+
+bool rejects_near_jump(X86Cpu &cpu, std::int64_t displacement)
+{
+    Bytes bytes{0x90};
+    return !cpu.encoder()->encode(*cpu.register_file(), "jmp near", {RelativeOperand{displacement}}, bytes) &&
+           bytes == Bytes{0x90};
+}
+
+bool check_far_jump(X86Cpu &cpu, bool supported)
+{
+    const Bytes expected{0xEA, 0x78, 0x56, 0x34, 0x12};
+    Bytes bytes;
+    const bool encoded = cpu.encoder()->encode(*cpu.register_file(), "jmp far",
+                                               {FarOperand{0x1234, 0x5678}}, bytes);
+    std::size_t offset = 0;
+    std::string text = "unchanged";
+    const bool decoded = cpu.decoder()->decode(*cpu.register_file(), expected, offset, text);
+    if (supported)
+        return encoded && bytes == expected && decoded && offset == expected.size() &&
+               text == "jmp far 4660:22136";
+    return !encoded && bytes.empty() && !decoded && offset == 0 && text == "unchanged";
+}
+
+int main(int argc, char **argv)
+{
+    Source source;
+    if (argc != 2 || !Source::load(argv[1], source))
+    {
+        std::cerr << "Could not load the x86 mode example\n";
+        return 1;
+    }
+
+    KasmGrammar grammar;
+    grammar.set_source(source);
+    std::vector<std::unique_ptr<Statement>> statements;
+    std::string error;
+    if (!grammar.parse_statements(statements, error))
+    {
+        std::cerr << error << '\n';
+        return 1;
+    }
+
+    struct ModeCase
+    {
+        X86Mode mode;
+        const char *name;
+        std::int64_t limit;
+        Bytes negative_two;
+        Bytes minimum;
+        Bytes maximum;
+        Bytes assembly;
+    };
+
+    const ModeCase modes[] = {
+        {X86Mode::Bits16, "Bits16", 32768,
+         {0xE9, 0xFE, 0xFF}, {0xE9, 0, 0x80}, {0xE9, 0xFF, 0x7F},
+         {0xE9, 1, 0, 0x90, 0xE9, 0xF9, 0xFF, 0xEB, 0xF7}},
+        {X86Mode::Bits32, "Bits32", 2147483648LL,
+         {0xE9, 0xFE, 0xFF, 0xFF, 0xFF}, {0xE9, 0, 0, 0, 0x80}, {0xE9, 0xFF, 0xFF, 0xFF, 0x7F},
+         {0xE9, 1, 0, 0, 0, 0x90, 0xE9, 0xF5, 0xFF, 0xFF, 0xFF, 0xEB, 0xF3}},
+        {X86Mode::Bits64, "Bits64", 2147483648LL,
+         {0xE9, 0xFE, 0xFF, 0xFF, 0xFF}, {0xE9, 0, 0, 0, 0x80}, {0xE9, 0xFF, 0xFF, 0xFF, 0x7F},
+         {0xE9, 1, 0, 0, 0, 0x90, 0xE9, 0xF5, 0xFF, 0xFF, 0xFF, 0xEB, 0xF3}},
+    };
+
+    X86Cpu cpu;
+    for (const auto &mode : modes)
+    {
+        cpu.set_mode(mode.mode);
+        Bytes assembly;
+        if (!grammar.collect_bytes(statements, assembly, cpu, error) || assembly != mode.assembly)
+        {
+            std::cerr << mode.name << " expected " << hex_bytes(mode.assembly) << ", got "
+                      << hex_bytes(assembly) << ' ' << error << '\n';
+            return 1;
+        }
+        std::cout << mode.name << " example bytes: " << hex_bytes(assembly) << '\n';
+
+        const bool supports_far_jump = mode.mode == X86Mode::Bits16;
+        if (!near_jump_round_trip(cpu, -2, mode.negative_two) ||
+            !near_jump_round_trip(cpu, -mode.limit, mode.minimum) ||
+            !near_jump_round_trip(cpu, mode.limit - 1, mode.maximum) ||
+            !rejects_near_jump(cpu, -mode.limit - 1) ||
+            !rejects_near_jump(cpu, mode.limit) ||
+            !check_far_jump(cpu, supports_far_jump))
+        {
+            std::cerr << mode.name << " codec checks failed\n";
+            return 1;
+        }
+        std::cout << mode.name << " near jump -2: " << hex_bytes(mode.negative_two)
+                  << ", far jump " << (supports_far_jump ? "accepted" : "rejected") << '\n';
+    }
+    return 0;
+}

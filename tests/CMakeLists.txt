@@ -74,3 +74,8 @@ add_executable(osasm_include_filename_test osasm_include_filename_test.cpp)
 target_link_libraries(osasm_include_filename_test PRIVATE kasmlang)
 add_test(NAME osasm_include_filename_test COMMAND osasm_include_filename_test
   "${EXAMPLES_DIR}/include.asm" "${EXAMPLES_DIR}/lib/startup.inc")
+
+add_executable(osasm_x86_mode_test osasm_x86_mode_test.cpp)
+target_include_directories(osasm_x86_mode_test PRIVATE "${CMAKE_SOURCE_DIR}/targets/cpus/x86")
+target_link_libraries(osasm_x86_mode_test PRIVATE kasmlang)
+add_test(NAME osasm_x86_mode_test COMMAND osasm_x86_mode_test "${EXAMPLES_DIR}/x86_modes.asm")

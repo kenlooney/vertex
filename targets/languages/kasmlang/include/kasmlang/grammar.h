@@ -118,22 +118,44 @@ public:
     bool collect_bytes(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
-        const Cpu &cpu,
+        Cpu &cpu,
         std::string &error) override
     {
-        return collect_bytes(statements, output, cpu.endianness(), &cpu, error);
+        const std::string initial_option(cpu.configuration());
+        std::vector<std::uint8_t> bytes;
+        const bool collected = collect_bytes(statements, bytes, cpu.endianness(), &cpu, error);
+        if (!initial_option.empty() && cpu.configuration() != initial_option &&
+            !cpu.configure(initial_option))
+        {
+            if (collected)
+            {
+                error = "Could not restore the CPU configuration: " + initial_option;
+            }
+            return false;
+        }
+        if (collected)
+        {
+            output = std::move(bytes);
+        }
+        return collected;
     }
 
 private:
+    struct JumpFixup
+    {
+        Fixup fixup;
+        std::string cpu_option;
+    };
+
     bool collect_bytes(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
         Endianness endianness,
-        const Cpu *cpu,
+        Cpu *cpu,
         std::string &error)
     {
         SymbolTable symbols;
-        std::vector<Fixup> fixups;
+        std::vector<JumpFixup> fixups;
 
         if (!analyze(statements, error))
         {
@@ -179,12 +201,24 @@ private:
                                directive->name() != "dq" &&
                                directive->name() != "format" &&
                                directive->name() != "repeat" &&
-                               directive->name() != "include"))
+                               directive->name() != "include" &&
+                               directive->name() != "code16" &&
+                               directive->name() != "code32" &&
+                               directive->name() != "code64"))
             {
                 error = "Unsupported statement for byte collection";
                 return false;
             }
 
+            if (directive->name() == "code16" || directive->name() == "code32" || directive->name() == "code64")
+            {
+                if (!cpu || cpu->configuration().empty() || !cpu->configure(directive->name()))
+                {
+                    error = "CPU does not support directive: " + directive->name();
+                    return false;
+                }
+                continue;
+            }
             for (const auto &operand : directive->operands())
             {
 
@@ -431,7 +465,7 @@ private:
     static bool collect_jump(const InstructionStatement &instruction,
                              const Cpu *cpu,
                              std::vector<std::uint8_t> &bytes,
-                             std::vector<Fixup> &fixups,
+                             std::vector<JumpFixup> &fixups,
                              std::string &error)
     {
         const auto &operands = instruction.operands();
@@ -490,17 +524,19 @@ private:
             error = "The selected CPU cannot encode a relative jump";
             return false;
         }
-        fixups.push_back({target.text, start, bytes.size(), instruction.span(), encoder_key});
+        fixups.push_back({
+            {target.text, start, bytes.size(), instruction.span(), encoder_key},
+            std::string(cpu->configuration())});
         return true;
     }
 
-    static bool resolve_jump_fixups(const std::vector<Fixup> &fixups,
+    static bool resolve_jump_fixups(const std::vector<JumpFixup> &fixups,
                                     const SymbolTable &symbols,
-                                    const Cpu &cpu,
+                                    Cpu &cpu,
                                     std::vector<std::uint8_t> &bytes,
                                     std::string &error)
     {
-        for (const auto &fixup : fixups)
+        for (const auto &[fixup, cpu_option] : fixups)
         {
             const auto *target = symbols.getSymbol(fixup.target);
             if (!target)
@@ -519,6 +555,13 @@ private:
             }
             const auto magnitude = static_cast<std::int64_t>(distance);
             const auto displacement = backward ? -magnitude : magnitude;
+
+            if (!cpu_option.empty() && cpu.configuration() != cpu_option &&
+                !cpu.configure(cpu_option))
+            {
+                error = "Could not configure the CPU for jump to label: " + fixup.target;
+                return false;
+            }
 
             std::vector<std::uint8_t> encoded;
             if (!cpu.encoder()->encode(*cpu.register_file(), fixup.encoder_key,

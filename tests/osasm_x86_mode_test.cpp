@@ -75,6 +75,38 @@ bool check_far_jump(X86Cpu &cpu, bool supported)
     return !encoded && bytes.empty() && !decoded && offset == 0 && text == "unchanged";
 }
 
+bool check_configuration_restore()
+{
+    X86Cpu cpu(X86Mode::Bits32);
+    KasmGrammar grammar;
+    std::string error;
+    const auto collect = [&](const std::string &text, Bytes &bytes)
+    {
+        grammar.set_source(Source{"", text});
+        std::vector<std::unique_ptr<Statement>> statements;
+        return grammar.parse_statements(statements, error) &&
+               grammar.collect_bytes(statements, bytes, cpu, error);
+    };
+
+    const Bytes expected{0xE9, 0, 0, 0, 0, 0xE9, 0xF8, 0xFF};
+    Bytes bytes;
+    if (!collect("start:\njmp near target\ncode16\ntarget:\njmp near start\n", bytes) ||
+        bytes != expected || cpu.configuration() != "code32")
+    {
+        std::cerr << "Expected mixed-mode bytes and restoration to code32: " << error << '\n';
+        return false;
+    }
+
+    if (collect("code16\njmp near missing\n", bytes) || error != "Unknown label: missing" ||
+        bytes != expected || cpu.configuration() != "code32")
+    {
+        std::cerr << "Expected the unknown label error, preserved bytes, and restoration to code32\n";
+        return false;
+    }
+    std::cout << "Restored preconfigured code32 after successful and failed assembly\n";
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     Source source;
@@ -144,5 +176,5 @@ int main(int argc, char **argv)
         std::cout << mode.name << " near jump -2: " << hex_bytes(mode.negative_two)
                   << ", far jump " << (supports_far_jump ? "accepted" : "rejected") << '\n';
     }
-    return 0;
+    return check_configuration_restore() ? 0 : 1;
 }

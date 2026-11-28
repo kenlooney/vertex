@@ -79,3 +79,16 @@ add_executable(osasm_x86_mode_test osasm_x86_mode_test.cpp)
 target_include_directories(osasm_x86_mode_test PRIVATE "${CMAKE_SOURCE_DIR}/targets/cpus/x86")
 target_link_libraries(osasm_x86_mode_test PRIVATE kasmlang)
 add_test(NAME osasm_x86_mode_test COMMAND osasm_x86_mode_test "${EXAMPLES_DIR}/x86_modes.asm")
+
+add_test(NAME osasm_code_modes_test COMMAND ${CMAKE_COMMAND}
+  "-DOSASM=$<TARGET_FILE:osasm>"
+  "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
+  "-DSOURCE=${EXAMPLES_DIR}/code_modes.asm"
+  "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/code_modes_$<CONFIG>.bin"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_code_modes_test.cmake")
+
+add_test(NAME osasm_code_modes_errors_test COMMAND ${CMAKE_COMMAND}
+  "-DOSASM=$<TARGET_FILE:osasm>"
+  "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
+  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/code_modes_errors/$<CONFIG>"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_code_modes_errors_test.cmake")

@@ -10,7 +10,10 @@ constexpr std::string_view directives[] = {
     "db", "dw", "dd", "dq",
     "format",
     "repeat",
-    "include"
+    "include",
+    "code16",
+    "code32",
+    "code64"
 };
 namespace
 {

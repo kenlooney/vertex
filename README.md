@@ -22,6 +22,8 @@ supports immediate far jumps in 16-bit mode.
 - Endian-aware `db`, `dw`, `dd`, and `dq` output, expression-based `repeat`,
   padding to an output position, and optional `format` metadata.
 - Quoted `include` directives that insert statements from another source file.
+- Operand-free `code16`, `code32`, and `code64` directives for x86 mode changes
+  within a source file.
 - Symbol lookup for forward and backward jumps.
 - Raw binary output through the `osasm` CLI, with validation before the output
   file is opened.
@@ -146,8 +148,16 @@ appear on its own line or before a statement.
 | `jmp near label` | 32- and 64-bit | `E9` + four bytes | Signed displacement from the end of the jump, `-2147483648` to `2147483647` |
 | `jmp far segment:offset` | 16-bit | `EA` + two offset bytes + two segment bytes | Explicit address with two unsigned 16-bit fields |
 
-The x86 CPU passes its mode to both codecs. The plugin factory creates the CPU
-in 16-bit mode, which is the mode the CLI currently uses.
+The x86 CPU passes its mode to both codecs. The plugin factory starts the CPU
+in 16-bit mode. In KASM source, put `code16`, `code32`, or `code64` on its
+own line to select the mode for subsequent instructions. These directives
+take no operands and emit no bytes. Assembly restores the CPU's starting mode
+when byte collection finishes, including after an assembly error.
+
+[`examples/code_modes.asm`](examples/code_modes.asm) uses all three directives.
+A near jump written before the first directive keeps its 16-bit encoding even
+though its target appears under `code64`. For raw binary decoding, the caller
+supplies the mode at each boundary because a mode directive emits no marker.
 
 For a far jump, KASM parses both numeric fields with `parse_word()` and passes
 a `FarOperand` directly to the encoder. Each field is written low byte first.
@@ -159,14 +169,15 @@ Short and near jumps use the same label-fixup process.
 1. `collect_jump()` selects the encoder key `jmp` or `jmp near` and passes
    `RelativeOperand{0}`. The x86 plugin emits the opcode and a zero displacement
    of the selected width. The collector saves the start offset, end offset,
-   and selected key in a `Fixup`.
+   and selected key in a `Fixup` alongside the active CPU setting.
 2. After collecting all statements, `resolve_jump_fixups()` looks up each
    target in the symbol table and computes `target.offset - fixup.next_offset`.
    The resolver calculates the magnitude before applying the sign so a backward
    jump cannot underflow the unsigned offsets.
-3. The resolver passes the signed displacement to the same encoder helper. The
-   helper checks the form's range, and the collector checks that the result is
-   the same length as the placeholder before copying it into the buffer.
+3. The resolver reapplies the CPU setting recorded for that jump and passes the
+   signed displacement to the same encoder helper. The helper checks the form's
+   range, and the collector checks that the result is the same length as the
+   placeholder before copying it into the buffer.
    Malformed jumps, duplicate or unknown labels, and out-of-range targets fail
    before `osasm` opens the output file.
 
@@ -319,6 +330,14 @@ cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
 ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_mode_test$'
 ```
 
+The `osasm_code_modes_test` assembles [`examples/code_modes.asm`](examples/code_modes.asm)
+with the CLI and prints the bytes. The companion test checks diagnostics for
+extra operands and immediate far jumps in 32- and 64-bit modes.
+
+```powershell
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_code_modes(_errors)?_test$'
+```
+
 ### x86 decoding round trip
 
 The `osasm_x86_decode_test` assembles [examples/decode.asm](examples/decode.asm)
@@ -410,9 +429,9 @@ class, a registration macro, and a loader.
 
 | Kind | Base class | Registration macro | Loader | ABI |
 | --- | --- | --- | --- | ---: |
-| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 7 |
+| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 8 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
-| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 5 |
+| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 6 |
 
 For example, a CPU plugin implements its register file, declares its default data
 endianness, and implements `reset()`:
@@ -454,12 +473,14 @@ Plugins exchange C++ objects with Vertex, so build them with a compatible compil
 decoder on first access. Call `Decoder::decode()` with the CPU's register file,
 the input bytes, a byte offset, and a string for the decoded instruction.
 
-CPU ABI **7** adds `FarOperand` to the shared encoder operand type. Rebuild
-older CPU plugins against the current headers. The loader rejects plugins with
-a mismatched ABI version.
+CPU ABI **8** adds the optional `Cpu::configure()` and `Cpu::configuration()`
+hooks. The CPU plugin interprets the setting and reports its current setting
+in a form that can be passed back to `configure()`.
 
-Grammar ABI **5** adds diagnostic location storage to `Grammar`. Rebuild
-grammar plugins against the current headers.
+Grammar ABI **6** passes a mutable `Cpu &` to the CPU-aware
+`Grammar::collect_bytes()` overload so directives can configure the active
+plugin. Rebuild CPU and grammar plugins against the current headers. The
+loaders reject plugins with mismatched ABI versions.
 
 ## Repository layout
 

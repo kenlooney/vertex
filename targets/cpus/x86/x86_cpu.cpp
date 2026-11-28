@@ -452,6 +452,39 @@ public:
     }
 
     void reset() override {}
+    bool configure(std::string_view config) override
+    {
+        if (config == "code16")
+        {
+            set_mode(X86Mode::Bits16);
+            return true;
+        }
+        if (config == "code32")
+        {
+            set_mode(X86Mode::Bits32);
+            return true;
+        }
+        if (config == "code64")
+        {
+            set_mode(X86Mode::Bits64);
+            return true;
+        }
+        return false;
+    }
+
+    std::string_view configuration() const override
+    {
+        switch (selected_mode)
+        {
+        case X86Mode::Bits16:
+            return "code16";
+        case X86Mode::Bits32:
+            return "code32";
+        case X86Mode::Bits64:
+            return "code64";
+        }
+        return {};
+    }
 
     Decoder *decoder() override
     {

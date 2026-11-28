@@ -19,6 +19,14 @@ bool KasmSemanticAnalyzer::analyze(
         if (const auto *dirStmt =
                 dynamic_cast<const DirectiveStatement *>(stmt.get()))
         {
+            if (dirStmt->name() == "code16" || dirStmt->name() == "code32" || dirStmt->name() == "code64")
+            {
+                if(!dirStmt->operands().empty())
+                {
+                    error = "The '" + dirStmt->name() + "' directive does not take any operands.";
+                    return false;
+                }
+            }
             if (dirStmt->name() == "db")
             {
                 if (dirStmt->operands().empty())

@@ -51,7 +51,7 @@ public:
     virtual bool collect_bytes(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
-        const Cpu &cpu,
+        Cpu &cpu,
         std::string &error)
     {
         return collect_bytes(statements, output, cpu.endianness(), error);

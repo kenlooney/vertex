@@ -24,6 +24,7 @@
 #include "vertex/common/encoder.h"
 #include "vertex/common/decoder.h"
 #include <string>
+#include <array>
 
 class X86Register : public Register
 {
@@ -120,6 +121,10 @@ constexpr std::size_t near_displacement_size(X86Mode mode)
     return 0;
 }
 
+static constexpr std::array<std::string_view, 16> short_conditions = {
+    "jo", "jno", "jc", "jnc", "jz", "jnz", "jbe", "ja",
+    "js", "jns", "jp", "jnp", "jl", "jnl", "jle", "jnle"};
+
 class X86Decoder : public Decoder
 {
 public:
@@ -147,7 +152,40 @@ public:
         case 0x90: // NOP opcode
             return decode_nop(registers, bytes, offset, text);
         case 0xEB: // Short jump opcode
-            return decode_short_jump(registers, bytes, offset, text);
+            return decode_relative8("jmp", bytes, offset, text);
+        case 0x70:
+            return decode_relative8("jo", bytes, offset, text);
+        case 0x71:
+            return decode_relative8("jno", bytes, offset, text);
+        case 0x72:
+            return decode_relative8("jc", bytes, offset, text);
+        case 0x73:
+            return decode_relative8("jnc", bytes, offset, text);
+        case 0x74:
+            return decode_relative8("jz", bytes, offset, text);
+        case 0x75:
+            return decode_relative8("jnz", bytes, offset, text);
+        case 0x76:
+            return decode_relative8("jbe", bytes, offset, text);
+        case 0x77:
+            return decode_relative8("ja", bytes, offset, text);
+        case 0x78:
+            return decode_relative8("js", bytes, offset, text);
+        case 0x79:
+            return decode_relative8("jns", bytes, offset, text);
+        case 0x7A:
+            return decode_relative8("jp", bytes, offset, text);
+        case 0x7B:
+            return decode_relative8("jnp", bytes, offset, text);
+        case 0x7C:
+            return decode_relative8("jl", bytes, offset, text);
+        case 0x7D:
+            return decode_relative8("jnl", bytes, offset, text);
+        case 0x7E:
+            return decode_relative8("jle", bytes, offset, text);
+        case 0x7F:
+            return decode_relative8("jnle", bytes, offset, text);
+
         case 0xE9: // Near relative jump
             return decode_near_jump(bytes, offset, text);
         case 0xEA: // Far jump opcode
@@ -211,19 +249,21 @@ private:
         offset += instruction_size;
         return true;
     }
-    bool decode_short_jump(const RegisterFile &registers, const std::vector<std::uint8_t> &bytes, std::size_t &offset, std::string &text)
+    bool decode_relative8(std::string_view mnemonic,
+                          const std::vector<std::uint8_t> &bytes,
+                          std::size_t &offset, std::string &text)
     {
-        if (offset + 1 >= bytes.size())
+        if (bytes.size() - offset < 2)
         {
             return false;
         }
+
         const int raw = bytes[offset + 1];
         const int displacement = raw < 0x80 ? raw : raw - 0x100;
-        text = "jmp relative " + std::to_string(displacement);
+        text = std::string(mnemonic) + " relative " + std::to_string(displacement);
         offset += 2;
         return true;
     }
-
     bool decode_near_jump(const std::vector<std::uint8_t> &bytes,
                           std::size_t &offset, std::string &text)
     {
@@ -323,6 +363,14 @@ public:
                 return (this->*instruction.encode)(registers, operands, bytes);
             }
         }
+        for (std::size_t i = 0; i < short_conditions.size(); ++i)
+        {
+            if (mnemonic == short_conditions[i])
+            {
+                const auto opcode = static_cast<std::uint8_t>(0x70 + i);
+                return encode_relative8(opcode, operands, bytes);
+            }
+        }
         return false;
     }
     void set_mode(X86Mode m)
@@ -366,6 +414,7 @@ private:
         return RegisterImmediate8{static_cast<std::uint8_t>(reg->group_code()),
                                   static_cast<std::uint8_t>(immediate->value)};
     }
+
     bool encode_mov(const RegisterFile &registers,
                     const std::vector<Operand> &operands,
                     std::vector<std::uint8_t> &bytes)
@@ -502,8 +551,8 @@ private:
         return true;
     }
 
-    bool encode_short_jump(const RegisterFile &, const std::vector<Operand> &operands,
-                           std::vector<std::uint8_t> &bytes)
+    bool encode_relative8(std::uint8_t opcode, const std::vector<Operand> &operands,
+                          std::vector<std::uint8_t> &bytes)
     {
         if (operands.size() != 1)
         {
@@ -514,8 +563,13 @@ private:
         {
             return false;
         }
-        bytes.insert(bytes.end(), {0xEB, static_cast<std::uint8_t>(relative->displacement)});
+        bytes.insert(bytes.end(), {opcode, static_cast<std::uint8_t>(relative->displacement)});
         return true;
+    }
+    bool encode_short_jump(const RegisterFile &, const std::vector<Operand> &operands,
+                           std::vector<std::uint8_t> &bytes)
+    {
+        return encode_relative8(0xEB, operands, bytes);
     }
     bool encode_far_jump(const RegisterFile &, const std::vector<Operand> &operands,
                          std::vector<std::uint8_t> &bytes)

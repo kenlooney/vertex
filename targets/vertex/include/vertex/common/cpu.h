@@ -20,6 +20,7 @@
 #include "registers.h"
 #include "encoder.h"
 #include "decoder.h"
+#include <string_view>
 enum class Endianness
 {
     Little,
@@ -38,6 +39,9 @@ class Cpu {
     
     virtual void reset() = 0;
     Endianness endianness() const { return endianness_; }
+    virtual bool configure(std::string_view) { return false; }
+    // Return a setting that configure() can replay, or an empty view when unsupported.
+    virtual std::string_view configuration() const { return {}; }
     private:
     std::string name_;
     std::unique_ptr<RegisterFile> register_file_;

@@ -87,11 +87,43 @@ public:
         addRegister(std::make_unique<X86Register>("edi", 32, 7));
         addRegister(std::make_unique<X86Register>("rdi", 64, 7));
     }
+    const X86Register *getRegisterByCode(std::size_t code, std::size_t width) const
+    {
+        for (const auto *candidate : getRegisters())
+        {
+            const auto *reg = dynamic_cast<const X86Register *>(candidate);
+            if (reg && reg->group_code() == code && reg->getWidth() == width)
+            {
+                return reg;
+            }
+        }
+        return nullptr;
+    }
 };
+enum class X86Mode
+{
+    Bits16,
+    Bits32,
+    Bits64
+};
+
+constexpr std::size_t near_displacement_size(X86Mode mode)
+{
+    switch (mode)
+    {
+    case X86Mode::Bits16:
+        return 2;
+    case X86Mode::Bits32:
+    case X86Mode::Bits64:
+        return 4;
+    }
+    return 0;
+}
 
 class X86Decoder : public Decoder
 {
 public:
+    X86Decoder(X86Mode m) : selected_mode(m) {}
     bool decode(const RegisterFile &registers, const std::vector<std::uint8_t> &bytes, std::size_t &offset, std::string &text) override
     {
         if (offset >= bytes.size())
@@ -105,22 +137,66 @@ public:
             return decode_mov_reg8_imm8(registers, bytes, offset, text);
         }
 
+        if ((opcode & 0xF8) == 0xB8) // MOV reg16/32, immediate
+        {
+            return decode_mov_b8(registers, bytes, offset, text);
+        }
+
         switch (opcode)
         {
         case 0x90: // NOP opcode
             return decode_nop(registers, bytes, offset, text);
         case 0xEB: // Short jump opcode
             return decode_short_jump(registers, bytes, offset, text);
-        case 0xE9: // Near jump in 16-bit mode
+        case 0xE9: // Near relative jump
             return decode_near_jump(bytes, offset, text);
         case 0xEA: // Far jump opcode
             return decode_far_jump(bytes, offset, text);
+
         default:
             return false;
         }
     }
+    void set_mode(X86Mode m)
+    {
+        selected_mode = m;
+    }
+    X86Mode get_mode() const
+    {
+        return selected_mode;
+    }
 
 private:
+    X86Mode selected_mode = X86Mode::Bits16;
+    bool decode_mov_b8(const RegisterFile &registers, const std::vector<std::uint8_t> &bytes,
+                       std::size_t &offset, std::string &text)
+    {
+        std::size_t regcode = bytes[offset] & 0x07; // Extract the register code from the opcode
+
+        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const std::size_t immediate_size = register_width / 8;
+        if (bytes.size() - offset < 1 + immediate_size)
+        {
+            return false;
+        }
+
+        std::uint32_t value = 0;
+        for (std::size_t i = 0; i < immediate_size; ++i)
+        {
+            value |= static_cast<std::uint32_t>(bytes[offset + 1 + i]) << (8 * i);
+        }
+
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        const auto *reg = file ? file->getRegisterByCode(regcode, register_width) : nullptr;
+        if (!reg)
+        {
+            return false;
+        }
+
+        text = "mov " + reg->getName() + ", " + std::to_string(value);
+        offset += 1 + immediate_size;
+        return true;
+    }
     bool decode_short_jump(const RegisterFile &registers, const std::vector<std::uint8_t> &bytes, std::size_t &offset, std::string &text)
     {
         if (offset + 1 >= bytes.size())
@@ -134,25 +210,36 @@ private:
         return true;
     }
 
-    static bool decode_near_jump(const std::vector<std::uint8_t> &bytes,
-                                 std::size_t &offset, std::string &text)
+    bool decode_near_jump(const std::vector<std::uint8_t> &bytes,
+                          std::size_t &offset, std::string &text)
     {
-        if (bytes.size() - offset < 3)
+        const auto width = near_displacement_size(selected_mode);
+
+        if (width == 0 || bytes.size() - offset < 1 + width)
         {
             return false;
         }
 
-        const auto low = static_cast<std::int32_t>(bytes[offset + 1]);
-        const auto high = static_cast<std::int32_t>(bytes[offset + 2]);
-        const auto raw = low | (high << 8);
-        const auto displacement = raw < 0x8000 ? raw : raw - 0x10000;
+        std::int64_t raw = 0;
+        for (std::size_t i = 0; i < width; ++i)
+        {
+            raw |= static_cast<std::int64_t>(bytes[offset + 1 + i]) << (8 * i);
+        }
+
+        const auto sign_bit = std::int64_t{1} << (width * 8 - 1);
+        const auto range = std::int64_t{1} << (width * 8);
+        const auto displacement = raw < sign_bit ? raw : raw - range;
         text = "jmp near relative " + std::to_string(displacement);
-        offset += 3;
+        offset += 1 + width;
         return true;
     }
-    static bool decode_far_jump(const std::vector<std::uint8_t> &bytes,
-                                std::size_t &offset, std::string &text)
+    bool decode_far_jump(const std::vector<std::uint8_t> &bytes,
+                         std::size_t &offset, std::string &text)
     {
+        if (selected_mode != X86Mode::Bits16)
+        {
+            return false;
+        }
         if (bytes.size() - offset < 5)
         {
             return false;
@@ -209,6 +296,7 @@ private:
 class X86Encoder : public Encoder
 {
 public:
+    X86Encoder(X86Mode m) : selected_mode(m) {}
     bool encode(const RegisterFile &registers,
                 const std::string &mnemonic,
                 const std::vector<Operand> &operands,
@@ -218,20 +306,29 @@ public:
         {
             if (mnemonic == instruction.mnemonic)
             {
-                return instruction.encode(registers, operands, bytes);
+                return (this->*instruction.encode)(registers, operands, bytes);
             }
         }
         return false;
     }
+    void set_mode(X86Mode m)
+    {
+        selected_mode = m;
+    }
+    X86Mode get_mode() const
+    {
+        return selected_mode;
+    }
 
 private:
+    X86Mode selected_mode = X86Mode::Bits16;
     struct RegisterImmediate8
     {
         std::uint8_t register_code;
         std::uint8_t value;
     };
 
-    static std::optional<RegisterImmediate8> get_register_immediate8(
+    std::optional<RegisterImmediate8> get_register_immediate8(
         const RegisterFile &registers, const std::vector<Operand> &operands)
     {
         if (operands.size() != 2)
@@ -255,10 +352,50 @@ private:
         return RegisterImmediate8{static_cast<std::uint8_t>(reg->group_code()),
                                   static_cast<std::uint8_t>(immediate->value)};
     }
+    bool encode_mov(const RegisterFile &registers,
+                    const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+        return encode_mov_reg8_imm8(registers, operands, bytes) ||
+               encode_mov_b8(registers, operands, bytes);
+    }
+    bool encode_mov_b8(const RegisterFile &registers,
+                       const std::vector<Operand> &operands,
+                       std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const std::size_t immediate_size = register_width / 8;
+        const auto max_immediate = (std::uint64_t{1} << register_width) - 1;
 
-    static bool encode_mov_reg8_imm8(const RegisterFile &registers,
-                                     const std::vector<Operand> &operands,
-                                     std::vector<std::uint8_t> &bytes)
+        const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *immediate = std::get_if<ImmediateOperand>(&operands[1]);
+        if (!destination || !immediate || immediate->value > max_immediate)
+        {
+            return false;
+        }
+
+        const X86Register *reg = dynamic_cast<const X86Register *>(
+            registers.getRegisterByName(destination->name));
+        if (!reg || reg->getWidth() != register_width || reg->group_code() > 7)
+        {
+            return false;
+        }
+
+        const auto value = immediate->value;
+        bytes.push_back(static_cast<std::uint8_t>(0xB8 + reg->group_code()));
+        for (std::size_t i = 0; i < immediate_size; ++i)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+        }
+        return true;
+    }
+    bool encode_mov_reg8_imm8(const RegisterFile &registers,
+                              const std::vector<Operand> &operands,
+                              std::vector<std::uint8_t> &bytes)
     {
         const auto form = get_register_immediate8(registers, operands);
         if (!form)
@@ -271,9 +408,9 @@ private:
         return true;
     }
 
-    static bool encode_add_reg8_imm8(const RegisterFile &registers,
-                                     const std::vector<Operand> &operands,
-                                     std::vector<std::uint8_t> &bytes)
+    bool encode_add_reg8_imm8(const RegisterFile &registers,
+                              const std::vector<Operand> &operands,
+                              std::vector<std::uint8_t> &bytes)
     {
         const auto form = get_register_immediate8(registers, operands);
         if (!form)
@@ -286,8 +423,8 @@ private:
         return true;
     }
 
-    static bool encode_hlt(const RegisterFile &, const std::vector<Operand> &operands,
-                           std::vector<std::uint8_t> &bytes)
+    bool encode_hlt(const RegisterFile &, const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
     {
         if (!operands.empty())
         {
@@ -297,8 +434,8 @@ private:
         return true;
     }
 
-    static bool encode_nop(const RegisterFile &, const std::vector<Operand> &operands,
-                           std::vector<std::uint8_t> &bytes)
+    bool encode_nop(const RegisterFile &, const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
     {
         if (!operands.empty())
         {
@@ -308,27 +445,37 @@ private:
         return true;
     }
 
-    static bool encode_near_jump(const RegisterFile &, const std::vector<Operand> &operands,
-                                 std::vector<std::uint8_t> &bytes)
+    bool encode_near_jump(const RegisterFile &, const std::vector<Operand> &operands,
+                          std::vector<std::uint8_t> &bytes)
     {
         if (operands.size() != 1)
         {
             return false;
         }
         const auto *relative = std::get_if<RelativeOperand>(&operands.front());
-        if (!relative || relative->displacement < -32768 || relative->displacement > 32767)
+        const auto width = near_displacement_size(selected_mode);
+        if (!relative || width == 0)
         {
             return false;
         }
-        const auto bits = static_cast<std::uint16_t>(relative->displacement);
-        bytes.insert(bytes.end(), {0xE9,
-                                   static_cast<std::uint8_t>(bits),
-                                   static_cast<std::uint8_t>(bits >> 8)});
+
+        const auto limit = std::int64_t{1} << (width * 8 - 1);
+        if (relative->displacement < -limit || relative->displacement >= limit)
+        {
+            return false;
+        }
+
+        const auto bits = static_cast<std::uint32_t>(relative->displacement);
+        bytes.push_back(0xE9);
+        for (std::size_t i = 0; i < width; ++i)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+        }
         return true;
     }
 
-    static bool encode_short_jump(const RegisterFile &, const std::vector<Operand> &operands,
-                                  std::vector<std::uint8_t> &bytes)
+    bool encode_short_jump(const RegisterFile &, const std::vector<Operand> &operands,
+                           std::vector<std::uint8_t> &bytes)
     {
         if (operands.size() != 1)
         {
@@ -342,9 +489,13 @@ private:
         bytes.insert(bytes.end(), {0xEB, static_cast<std::uint8_t>(relative->displacement)});
         return true;
     }
-    static bool encode_far_jump(const RegisterFile &, const std::vector<Operand> &operands,
-                                std::vector<std::uint8_t> &bytes)
+    bool encode_far_jump(const RegisterFile &, const std::vector<Operand> &operands,
+                         std::vector<std::uint8_t> &bytes)
     {
+        if (selected_mode != X86Mode::Bits16)
+        {
+            return false;
+        }
         if (operands.size() != 1)
         {
             return false;
@@ -364,34 +515,84 @@ private:
     struct InstructionEncoding
     {
         std::string_view mnemonic;
-        bool (*encode)(const RegisterFile &, const std::vector<Operand> &,
-                       std::vector<std::uint8_t> &);
+        bool (X86Encoder::*encode)(const RegisterFile &, const std::vector<Operand> &,
+                                   std::vector<std::uint8_t> &);
     };
 
     static constexpr InstructionEncoding instructions_[] = {
-        {"mov", encode_mov_reg8_imm8},
-        {"add", encode_add_reg8_imm8},
-        {"hlt", encode_hlt},
-        {"nop", encode_nop},
-        {"jmp", encode_short_jump},
-        {"jmp near", encode_near_jump},
-        {"jmp far", encode_far_jump}};
+        {"mov", &X86Encoder::encode_mov},
+        {"add", &X86Encoder::encode_add_reg8_imm8},
+        {"hlt", &X86Encoder::encode_hlt},
+        {"nop", &X86Encoder::encode_nop},
+        {"jmp", &X86Encoder::encode_short_jump},
+        {"jmp near", &X86Encoder::encode_near_jump},
+        {"jmp far", &X86Encoder::encode_far_jump}};
 };
 class X86Cpu : public Cpu
 {
 public:
-    X86Cpu() : Cpu("x86", std::make_unique<X86RegisterFile>(), Endianness::Little, std::make_unique<X86Encoder>()) {}
-    void reset() override
+    explicit X86Cpu(X86Mode mode = X86Mode::Bits16)
+        : Cpu("x86", std::make_unique<X86RegisterFile>(), Endianness::Little,
+              std::make_unique<X86Encoder>(mode)),
+          selected_mode(mode)
     {
-        // Reset logic for X86Cpu
     }
+
+    void reset() override {}
+    bool configure(std::string_view config) override
+    {
+        if (config == "code16")
+        {
+            set_mode(X86Mode::Bits16);
+            return true;
+        }
+        if (config == "code32")
+        {
+            set_mode(X86Mode::Bits32);
+            return true;
+        }
+        if (config == "code64")
+        {
+            set_mode(X86Mode::Bits64);
+            return true;
+        }
+        return false;
+    }
+
+    std::string_view configuration() const override
+    {
+        switch (selected_mode)
+        {
+        case X86Mode::Bits16:
+            return "code16";
+        case X86Mode::Bits32:
+            return "code32";
+        case X86Mode::Bits64:
+            return "code64";
+        }
+        return {};
+    }
+
     Decoder *decoder() override
     {
         if (!Cpu::decoder())
         {
-            set_decoder(std::make_unique<X86Decoder>());
+            set_decoder(std::make_unique<X86Decoder>(selected_mode));
         }
         return Cpu::decoder();
     }
+    void set_mode(X86Mode mode)
+    {
+        selected_mode = mode;
+        static_cast<X86Encoder *>(encoder())->set_mode(mode);
+
+        if (auto *x86_decoder = dynamic_cast<X86Decoder *>(Cpu::decoder()))
+        {
+            x86_decoder->set_mode(mode);
+        }
+    }
+
+private:
+    X86Mode selected_mode;
 };
 VERTEX_REGISTER_CPU(X86Cpu)

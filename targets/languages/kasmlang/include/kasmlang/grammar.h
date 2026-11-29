@@ -12,6 +12,8 @@
 #include <limits>
 #include "vertex/common/symbols.h"
 #include "vertex/common/fixup.h"
+#include <string>
+#include <filesystem>
 
 class KasmGrammar : public Grammar
 {
@@ -24,20 +26,81 @@ public:
         auto *kasmParser = dynamic_cast<KasmParser *>(parser());
         if (!kasmParser)
         {
-            error = "KASM parser is not initialized";
+            error = "Failed to create parser";
             return false;
         }
+        if (!kasmParser->parse_statements(statements, error))
+        {
+            return false;
+        }
+        std::vector<std::unique_ptr<Statement>> expanded_statements;
 
-        return kasmParser->parse_statements(statements, error);
+        for (auto &statement : statements)
+        {
+            if (auto *named = dynamic_cast<NamedStatement *>(statement.get()))
+            {
+                named->set_filename(lexer()->source().path);
+            }
+
+            const auto *directive = dynamic_cast<const DirectiveStatement *>(statement.get());
+
+            if (!directive || directive->name() != "include")
+            {
+                expanded_statements.push_back(std::move(statement));
+                continue;
+            }
+            const auto &operands = directive->operands();
+            if (operands.size() != 1 || operands.front().size() != 1 ||
+                operands.front().front().kind != "string")
+            {
+                error = "Expected one quoted filename after 'include'";
+                return false;
+            }
+            const auto &filename = operands.front().front().text;
+            const std::filesystem::path source_path(lexer()->source().path);
+            const auto include_path = source_path.parent_path() / filename;
+            Source included_source;
+            const auto path = include_path.string();
+
+            if (!Source::load(path, included_source))
+            {
+                error = "Could not load include file: " + path;
+                return false;
+            }
+
+            KasmLexer include_lexer(included_source);
+            KasmParser include_parser(include_lexer.tokenize());
+
+            std::vector<std::unique_ptr<Statement>> included_statements;
+            if (!include_parser.parse_statements(included_statements, error))
+            {
+                error = path + ": " + error;
+                return false;
+            }
+
+            for (auto &included_statement : included_statements)
+            {
+                if (auto *included_directive = dynamic_cast<NamedStatement *>(included_statement.get()))
+                {
+                    included_directive->set_filename(path);
+                }
+                expanded_statements.push_back(std::move(included_statement));
+            }
+        }
+
+        statements = std::move(expanded_statements);
+        return true;
     }
     bool analyze(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::string &error) override
     {
+        set_error_location("", {});
         set_format("");
         KasmSemanticAnalyzer analyzer;
         if (!analyzer.analyze(statements, error))
         {
+            set_error_location(analyzer.error_filename(), analyzer.error_span());
             return false;
         }
         set_format(analyzer.format());
@@ -55,22 +118,44 @@ public:
     bool collect_bytes(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
-        const Cpu &cpu,
+        Cpu &cpu,
         std::string &error) override
     {
-        return collect_bytes(statements, output, cpu.endianness(), &cpu, error);
+        const std::string initial_option(cpu.configuration());
+        std::vector<std::uint8_t> bytes;
+        const bool collected = collect_bytes(statements, bytes, cpu.endianness(), &cpu, error);
+        if (!initial_option.empty() && cpu.configuration() != initial_option &&
+            !cpu.configure(initial_option))
+        {
+            if (collected)
+            {
+                error = "Could not restore the CPU configuration: " + initial_option;
+            }
+            return false;
+        }
+        if (collected)
+        {
+            output = std::move(bytes);
+        }
+        return collected;
     }
 
 private:
+    struct JumpFixup
+    {
+        Fixup fixup;
+        std::string cpu_option;
+    };
+
     bool collect_bytes(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
         Endianness endianness,
-        const Cpu *cpu,
+        Cpu *cpu,
         std::string &error)
     {
         SymbolTable symbols;
-        std::vector<Fixup> fixups;
+        std::vector<JumpFixup> fixups;
 
         if (!analyze(statements, error))
         {
@@ -83,7 +168,7 @@ private:
         {
             if (const auto *label = dynamic_cast<const LabelStatement *>(statement.get()))
             {
-                if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size()}))
+                if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size(), label->filename()}))
                 {
                     error = "Duplicate label: " + label->name();
                     return false;
@@ -115,15 +200,41 @@ private:
                                directive->name() != "dd" &&
                                directive->name() != "dq" &&
                                directive->name() != "format" &&
-                               directive->name() != "repeat"))
+                               directive->name() != "repeat" &&
+                               directive->name() != "include" &&
+                               directive->name() != "code16" &&
+                               directive->name() != "code32" &&
+                               directive->name() != "code64"))
             {
                 error = "Unsupported statement for byte collection";
                 return false;
             }
 
+            if (directive->name() == "code16" || directive->name() == "code32" || directive->name() == "code64")
+            {
+                if (!cpu || cpu->configuration().empty() || !cpu->configure(directive->name()))
+                {
+                    error = "CPU does not support directive: " + directive->name();
+                    return false;
+                }
+                continue;
+            }
             for (const auto &operand : directive->operands())
             {
 
+                if (directive->name() == "include")
+                {
+
+                    if (operand.size() != 1)
+                    {
+                        error = "Expected 'include <file>'";
+                        return false;
+                    }
+                    const auto &file_token = operand.front();
+                    const std::string &file_name = file_token.text;
+
+                    continue;
+                }
                 if (directive->name() == "repeat")
                 {
                     if (operand.size() < 3 || (operand.end() - 2)->kind != "directive")
@@ -143,19 +254,21 @@ private:
                     {
                         return false;
                     }
-                    if(data_directive == "db") {
+                    if (data_directive == "db")
+                    {
                         std::uint8_t value = 0;
-                        if(!parse_byte(value_text, value))
+                        if (!parse_byte(value_text, value))
                         {
                             error = "Invalid byte value: " + value_text;
                             return false;
                         }
                         for (std::uint64_t i = 0; i < repeat_count; ++i)
-                        bytes.push_back(value);
+                            bytes.push_back(value);
                     }
-                    else if(data_directive == "dw") {
+                    else if (data_directive == "dw")
+                    {
                         std::uint16_t value = 0;
-                        if(!parse_word(value_text, value))
+                        if (!parse_word(value_text, value))
                         {
                             error = "Invalid word value: " + value_text;
                             return false;
@@ -174,9 +287,10 @@ private:
                             }
                         }
                     }
-                    else if(data_directive == "dd") {
+                    else if (data_directive == "dd")
+                    {
                         std::uint32_t value = 0;
-                        if(!parse_dword(value_text, value))
+                        if (!parse_dword(value_text, value))
                         {
                             error = "Invalid dword value: " + value_text;
                             return false;
@@ -199,11 +313,11 @@ private:
                             }
                         }
                     }
-    
-                    else if(data_directive == "dq")
+
+                    else if (data_directive == "dq")
                     {
                         std::uint64_t value = 0;
-                        if(!parse_qword(value_text, value))
+                        if (!parse_qword(value_text, value))
                         {
                             error = "Invalid qword value: " + value_text;
                             return false;
@@ -234,7 +348,7 @@ private:
                             }
                         }
                     }
-                   
+
                     continue;
                 }
                 if (directive->name() == "dq")
@@ -351,7 +465,7 @@ private:
     static bool collect_jump(const InstructionStatement &instruction,
                              const Cpu *cpu,
                              std::vector<std::uint8_t> &bytes,
-                             std::vector<Fixup> &fixups,
+                             std::vector<JumpFixup> &fixups,
                              std::string &error)
     {
         const auto &operands = instruction.operands();
@@ -410,17 +524,19 @@ private:
             error = "The selected CPU cannot encode a relative jump";
             return false;
         }
-        fixups.push_back({target.text, start, bytes.size(), instruction.span(), encoder_key});
+        fixups.push_back({
+            {target.text, start, bytes.size(), instruction.span(), encoder_key},
+            std::string(cpu->configuration())});
         return true;
     }
 
-    static bool resolve_jump_fixups(const std::vector<Fixup> &fixups,
+    static bool resolve_jump_fixups(const std::vector<JumpFixup> &fixups,
                                     const SymbolTable &symbols,
-                                    const Cpu &cpu,
+                                    Cpu &cpu,
                                     std::vector<std::uint8_t> &bytes,
                                     std::string &error)
     {
-        for (const auto &fixup : fixups)
+        for (const auto &[fixup, cpu_option] : fixups)
         {
             const auto *target = symbols.getSymbol(fixup.target);
             if (!target)
@@ -439,6 +555,13 @@ private:
             }
             const auto magnitude = static_cast<std::int64_t>(distance);
             const auto displacement = backward ? -magnitude : magnitude;
+
+            if (!cpu_option.empty() && cpu.configuration() != cpu_option &&
+                !cpu.configure(cpu_option))
+            {
+                error = "Could not configure the CPU for jump to label: " + fixup.target;
+                return false;
+            }
 
             std::vector<std::uint8_t> encoded;
             if (!cpu.encoder()->encode(*cpu.register_file(), fixup.encoder_key,

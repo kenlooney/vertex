@@ -5,7 +5,8 @@
 Vertex is an experimental framework with interchangeable CPU, language, and
 grammar components. Its assembler, **osasm**, translates KASM (Ken's Assembly
 Language) to raw binary using a runtime-loaded CPU plugin. The x86 plugin can
-encode and decode short, 16-bit near, and 16-bit far jumps.
+encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
+supports immediate far jumps in 16-bit mode.
 
 ## What exists today
 
@@ -20,6 +21,9 @@ encode and decode short, 16-bit near, and 16-bit far jumps.
   supports `+`, `-`, `*`, `/`, `%`, precedence, and parentheses.
 - Endian-aware `db`, `dw`, `dd`, and `dq` output, expression-based `repeat`,
   padding to an output position, and optional `format` metadata.
+- Quoted `include` directives that insert statements from another source file.
+- Operand-free `code16`, `code32`, and `code64` directives for x86 mode changes
+  within a source file.
 - Symbol lookup for forward and backward jumps.
 - Raw binary output through the `osasm` CLI, with validation before the output
   file is opened.
@@ -31,7 +35,7 @@ encode and decode short, 16-bit near, and 16-bit far jumps.
 The byte collection pipeline is:
 
 ```text
-source -> KASM lexing -> statements -> semantic checks -> data and instruction bytes -> raw binary file
+source -> KASM lexing and parsing -> include expansion -> semantic checks -> data and instruction bytes -> raw binary file
 ```
 
 Each comma-delimited `db` operand contributes one byte. For example,
@@ -60,6 +64,18 @@ and `nop` take zero operands. For example, `mov al, 6 * 7`, `add al, 5`, and
 between instructions. A bare operand such as `ah` names the register if the
 CPU defines it. Spell a hexadecimal immediate such as `0Ah` or `0xA` to avoid
 that ambiguity.
+
+`mov` also accepts a wider register and immediate. The bytes after the opcode
+are written least significant byte first.
+
+| KASM mode | Destination registers | Opcode | Immediate range |
+| --- | --- | --- | --- |
+| `code16` | `ax`, `cx`, `dx`, `bx`, `sp`, `bp`, `si`, `di` | `B8`–`BF` | `0`–`0xFFFF` in two bytes |
+| `code32`, `code64` | `eax`, `ecx`, `edx`, `ebx`, `esp`, `ebp`, `esi`, `edi` | `B8`–`BF` | `0`–`0xFFFFFFFF` in four bytes |
+
+`mov bx, 0x1234` emits `BB 34 12` in `code16`. In `code32` or `code64`,
+`mov ebx, 0x12345678` emits `BB 78 56 34 12`. The decoder uses the active
+mode to choose the register and immediate width.
 
 KASM passes register names, evaluated immediates, resolved displacements, or
 far addresses to the CPU encoder. The x86 encoder looks up the instruction
@@ -101,17 +117,59 @@ start at byte `510`. If the output has already passed the target, the count
 expression reports integer underflow and assembly fails before opening the
 output file.
 
+### Including another source file
+
+`include "lib/startup.inc"` takes one filename in single or double quotes.
+Relative paths resolve from the directory of the main source file. The
+assembler inserts the included statements at the position of the directive
+before semantic checks and byte collection. This version supports one level
+of inclusion.
+
+[`examples/include.asm`](examples/include.asm) emits `01 2A 02`. The middle
+byte comes from `db 42` in [`examples/lib/startup.inc`](examples/lib/startup.inc).
+The `osasm_include_test` assembles this example, checks the exact bytes, and
+prints them in verbose mode.
+
+```powershell
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_include_test$'
+```
+
+#### Source locations and diagnostics
+
+Labels, instructions, and directives retain their original filenames through
+include expansion. Label symbols also record their defining filename alongside
+their output byte offset. The `osasm_include_filename_test` prints and verifies
+the filename attached to the included directive.
+
+An out-of-range `db` operand reports its original file, line, and column.
+For example, `db 256` on line 2 of `location.inc` points to
+`location.inc:2:4`, the start of `256`.
+
+To resume chapter 38, carry those locations through parser errors and
+deferred jump fixup errors.
+
 ## x86 jumps and fixups
 
 A label records the current output byte offset and emits zero bytes. It can
-appear on its own line or before a statement. The near and far encodings below
-assume 16-bit x86 code.
+appear on its own line or before a statement.
 
-| KASM syntax | Bytes | Target |
-| --- | --- | --- |
-| `jmp label` | `EB` + one byte | Signed displacement from the end of the jump, `-128` to `127` |
-| `jmp near label` | `E9` + two bytes | Signed displacement from the end of the jump, `-32768` to `32767` |
-| `jmp far segment:offset` | `EA` + two offset bytes + two segment bytes | Explicit address with two unsigned 16-bit fields |
+| KASM syntax | x86 mode | Bytes | Target |
+| --- | --- | --- | --- |
+| `jmp label` | All three | `EB` + one byte | Signed displacement from the end of the jump, `-128` to `127` |
+| `jmp near label` | 16-bit | `E9` + two bytes | Signed displacement from the end of the jump, `-32768` to `32767` |
+| `jmp near label` | 32- and 64-bit | `E9` + four bytes | Signed displacement from the end of the jump, `-2147483648` to `2147483647` |
+| `jmp far segment:offset` | 16-bit | `EA` + two offset bytes + two segment bytes | Explicit address with two unsigned 16-bit fields |
+
+The x86 CPU passes its mode to both codecs. The plugin factory starts the CPU
+in 16-bit mode. In KASM source, put `code16`, `code32`, or `code64` on its
+own line to select the mode for subsequent instructions. These directives
+take no operands and emit no bytes. Assembly restores the CPU's starting mode
+when byte collection finishes, including after an assembly error.
+
+[`examples/code_modes.asm`](examples/code_modes.asm) uses all three directives.
+A near jump written before the first directive keeps its 16-bit encoding even
+though its target appears under `code64`. For raw binary decoding, the caller
+supplies the mode at each boundary because a mode directive emits no marker.
 
 For a far jump, KASM parses both numeric fields with `parse_word()` and passes
 a `FarOperand` directly to the encoder. Each field is written low byte first.
@@ -121,15 +179,17 @@ For example, `jmp far 0x1234:0x5678` emits `EA 78 56 34 12` and decodes as
 Short and near jumps use the same label-fixup process.
 
 1. `collect_jump()` selects the encoder key `jmp` or `jmp near` and passes
-   `RelativeOperand{0}`. The x86 plugin emits `EB 00` or `E9 00 00`. The
-   collector saves the start offset, end offset, and selected key in a `Fixup`.
+   `RelativeOperand{0}`. The x86 plugin emits the opcode and a zero displacement
+   of the selected width. The collector saves the start offset, end offset,
+   and selected key in a `Fixup` alongside the active CPU setting.
 2. After collecting all statements, `resolve_jump_fixups()` looks up each
    target in the symbol table and computes `target.offset - fixup.next_offset`.
    The resolver calculates the magnitude before applying the sign so a backward
    jump cannot underflow the unsigned offsets.
-3. The resolver passes the signed displacement to the same encoder helper. The
-   helper checks the form's range, and the collector checks that the result is
-   the same length as the placeholder before copying it into the buffer.
+3. The resolver reapplies the CPU setting recorded for that jump and passes the
+   signed displacement to the same encoder helper. The helper checks the form's
+   range, and the collector checks that the result is the same length as the
+   placeholder before copying it into the buffer.
    Malformed jumps, duplicate or unknown labels, and out-of-range targets fail
    before `osasm` opens the output file.
 
@@ -146,7 +206,7 @@ assembly. The x86 encoder helper owns the opcode and displacement range.
 | `source_span` | Source range of the jump statement, available for diagnostics |
 | `encoder_key` | Encoder table entry for the selected form. Defaults to `jmp` |
 
-This program emits `E9 01 00 90 EA 78 56 34 12 EB F5`.
+In 16-bit mode, this program emits `E9 01 00 90 EA 78 56 34 12 EB F5`.
 
 ```asm
 start:
@@ -272,6 +332,25 @@ The `osasm_x86_encoding_test` checks the short and near jump encodings at both
 displacement limits, among other x86 instruction and failure cases. The
 far-jump example above gives the expected bytes for an explicit address.
 
+The `osasm_x86_mode_test` assembles [`examples/x86_modes.asm`](examples/x86_modes.asm)
+in all three modes and prints the emitted bytes. It checks forward and backward
+fixups, near-jump round trips and signed limits, truncated input, and the
+immediate far-jump restriction. It also round-trips all eight `B8`–`BF`
+`mov` opcodes in each mode and checks the offset of a following instruction.
+
+```powershell
+cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_mode_test$'
+```
+
+The `osasm_code_modes_test` assembles [`examples/code_modes.asm`](examples/code_modes.asm)
+with the CLI and prints the bytes. The companion test checks diagnostics for
+extra operands and immediate far jumps in 32- and 64-bit modes.
+
+```powershell
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_code_modes(_errors)?_test$'
+```
+
 ### x86 decoding round trip
 
 The `osasm_x86_decode_test` assembles [examples/decode.asm](examples/decode.asm)
@@ -296,9 +375,10 @@ cmake --build build/windows-debug --config Debug --target osasm_x86_decode_test
 ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 ```
 
-The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (`mov reg8, imm8`), `EB`
-(short jump), `E9` (16-bit near jump), and `EA` (16-bit far jump). Short and
-near jumps print a signed displacement. Far jumps print `segment:offset` in
+The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (`mov reg8, imm8`),
+`B8`–`BF` (mode-dependent register-immediate `mov`), `EB` (short jump),
+`E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
+Short and near jumps print a signed displacement. Far jumps print `segment:offset` in
 decimal. Each successful call writes one instruction and advances the byte
 offset. Unknown opcodes, truncated instructions, and end of input return
 `false` and preserve the offset and text. Disassembly is currently available
@@ -363,9 +443,9 @@ class, a registration macro, and a loader.
 
 | Kind | Base class | Registration macro | Loader | ABI |
 | --- | --- | --- | --- | ---: |
-| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 7 |
+| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 8 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
-| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 4 |
+| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 6 |
 
 For example, a CPU plugin implements its register file, declares its default data
 endianness, and implements `reset()`:
@@ -407,9 +487,14 @@ Plugins exchange C++ objects with Vertex, so build them with a compatible compil
 decoder on first access. Call `Decoder::decode()` with the CPU's register file,
 the input bytes, a byte offset, and a string for the decoded instruction.
 
-CPU ABI **7** adds `FarOperand` to the shared encoder operand type. Rebuild
-older CPU plugins against the current headers. The loader rejects plugins with
-a mismatched ABI version.
+CPU ABI **8** adds the optional `Cpu::configure()` and `Cpu::configuration()`
+hooks. The CPU plugin interprets the setting and reports its current setting
+in a form that can be passed back to `configure()`.
+
+Grammar ABI **6** passes a mutable `Cpu &` to the CPU-aware
+`Grammar::collect_bytes()` overload so directives can configure the active
+plugin. Rebuild CPU and grammar plugins against the current headers. The
+loaders reject plugins with mismatched ABI versions.
 
 ## Repository layout
 

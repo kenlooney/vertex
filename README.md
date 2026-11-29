@@ -65,6 +65,18 @@ between instructions. A bare operand such as `ah` names the register if the
 CPU defines it. Spell a hexadecimal immediate such as `0Ah` or `0xA` to avoid
 that ambiguity.
 
+`mov` also accepts a wider register and immediate. The bytes after the opcode
+are written least significant byte first.
+
+| KASM mode | Destination registers | Opcode | Immediate range |
+| --- | --- | --- | --- |
+| `code16` | `ax`, `cx`, `dx`, `bx`, `sp`, `bp`, `si`, `di` | `B8`–`BF` | `0`–`0xFFFF` in two bytes |
+| `code32`, `code64` | `eax`, `ecx`, `edx`, `ebx`, `esp`, `ebp`, `esi`, `edi` | `B8`–`BF` | `0`–`0xFFFFFFFF` in four bytes |
+
+`mov bx, 0x1234` emits `BB 34 12` in `code16`. In `code32` or `code64`,
+`mov ebx, 0x12345678` emits `BB 78 56 34 12`. The decoder uses the active
+mode to choose the register and immediate width.
+
 KASM passes register names, evaluated immediates, resolved displacements, or
 far addresses to the CPU encoder. The x86 encoder looks up the instruction
 form in its table and calls a helper that writes the bytes.
@@ -323,7 +335,8 @@ far-jump example above gives the expected bytes for an explicit address.
 The `osasm_x86_mode_test` assembles [`examples/x86_modes.asm`](examples/x86_modes.asm)
 in all three modes and prints the emitted bytes. It checks forward and backward
 fixups, near-jump round trips and signed limits, truncated input, and the
-immediate far-jump restriction.
+immediate far-jump restriction. It also round-trips all eight `B8`–`BF`
+`mov` opcodes in each mode and checks the offset of a following instruction.
 
 ```powershell
 cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
@@ -362,8 +375,9 @@ cmake --build build/windows-debug --config Debug --target osasm_x86_decode_test
 ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 ```
 
-The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (`mov reg8, imm8`), `EB`
-(short jump), `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
+The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (`mov reg8, imm8`),
+`B8`–`BF` (mode-dependent register-immediate `mov`), `EB` (short jump),
+`E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
 Short and near jumps print a signed displacement. Far jumps print `segment:offset` in
 decimal. Each successful call writes one instruction and advances the byte
 offset. Unknown opcodes, truncated instructions, and end of input return

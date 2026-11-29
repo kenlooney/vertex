@@ -75,6 +75,49 @@ bool check_far_jump(X86Cpu &cpu, bool supported)
     return !encoded && bytes.empty() && !decoded && offset == 0 && text == "unchanged";
 }
 
+bool check_mov_immediates(X86Cpu &cpu, X86Mode mode)
+{
+    const bool narrow = mode == X86Mode::Bits16;
+    const char *const registers16[] = {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di"};
+    const char *const registers32[] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};
+    const auto *names = narrow ? registers16 : registers32;
+    const std::uint64_t value = narrow ? 0x5678 : 0x12345678;
+    Bytes expected = narrow ? Bytes{0xB8, 0x78, 0x56} : Bytes{0xB8, 0x78, 0x56, 0x34, 0x12};
+
+    auto *encoder = cpu.encoder();
+    auto *decoder = cpu.decoder();
+    const auto &registers = *cpu.register_file();
+    for (std::size_t code = 0; code < 8; ++code)
+    {
+        expected.front() = static_cast<std::uint8_t>(0xB8 + code);
+        Bytes bytes;
+        if (!encoder->encode(registers, "mov", {RegisterOperand{names[code]}, ImmediateOperand{value}}, bytes) ||
+            bytes != expected)
+        {
+            std::cerr << "Expected " << hex_bytes(expected) << " for " << names[code]
+                      << ", got " << hex_bytes(bytes) << '\n';
+            return false;
+        }
+
+        bytes.push_back(0x90);
+        std::size_t offset = 0;
+        std::string text;
+        const auto mov_text = std::string("mov ") + names[code] + ", " + std::to_string(value);
+        if (!decoder->decode(registers, bytes, offset, text) ||
+            offset != expected.size() || text != mov_text ||
+            !decoder->decode(registers, bytes, offset, text) ||
+            offset != bytes.size() || text != "nop")
+        {
+            std::cerr << "Expected " << mov_text << " followed by nop\n";
+            return false;
+        }
+    }
+
+    std::cout << cpu.configuration() << " mov " << names[7] << ", " << value
+              << " bytes: " << hex_bytes(expected) << '\n';
+    return true;
+}
+
 bool check_configuration_restore()
 {
     X86Cpu cpu(X86Mode::Bits32);
@@ -168,7 +211,8 @@ int main(int argc, char **argv)
             !near_jump_round_trip(cpu, mode.limit - 1, mode.maximum) ||
             !rejects_near_jump(cpu, -mode.limit - 1) ||
             !rejects_near_jump(cpu, mode.limit) ||
-            !check_far_jump(cpu, supports_far_jump))
+            !check_far_jump(cpu, supports_far_jump) ||
+            !check_mov_immediates(cpu, mode.mode))
         {
             std::cerr << mode.name << " codec checks failed\n";
             return 1;

@@ -118,6 +118,102 @@ bool check_mov_immediates(X86Cpu &cpu, X86Mode mode)
     return true;
 }
 
+bool check_mov_imm64(const char *path)
+{
+    Source source;
+    if (!Source::load(path, source))
+    {
+        std::cerr << "Could not load the 64-bit mov example: " << path << '\n';
+        return false;
+    }
+
+    KasmGrammar grammar;
+    grammar.set_source(source);
+    X86Cpu cpu;
+    std::vector<std::unique_ptr<Statement>> statements;
+    Bytes bytes;
+    std::string error;
+    if (!grammar.parse_statements(statements, error) ||
+        !grammar.collect_bytes(statements, bytes, cpu, error))
+    {
+        std::cerr << error << '\n';
+        return false;
+    }
+
+    const std::string registers64[] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"};
+    Bytes expected;
+    for (std::size_t code = 0; code < 7; ++code)
+    {
+        expected.insert(expected.end(), {0x48, static_cast<std::uint8_t>(0xB8 + code),
+                                         0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11});
+    }
+    expected.insert(expected.end(), {0x48, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                                     0xBB, 0x78, 0x56, 0x34, 0x12, 0x90});
+    if (bytes != expected)
+    {
+        std::cerr << "Expected " << hex_bytes(expected) << ", got " << hex_bytes(bytes) << '\n';
+        return false;
+    }
+
+    cpu.set_mode(X86Mode::Bits64);
+    auto *decoder = cpu.decoder();
+    const auto &registers = *cpu.register_file();
+    std::size_t offset = 0;
+    const auto check_decode = [&](const std::string &expected_text, std::size_t length)
+    {
+        const auto start = offset;
+        std::string text;
+        if (!decoder->decode(registers, bytes, offset, text) ||
+            text != expected_text || offset != start + length)
+        {
+            std::cerr << "Expected " << expected_text << " at byte " << start << '\n';
+            return false;
+        }
+        std::cout << hex_bytes(Bytes(bytes.begin() + start, bytes.begin() + offset))
+                  << " -> " << text << '\n';
+        return true;
+    };
+    for (const auto &name : registers64)
+    {
+        const auto value = name == "rdi" ? 0xFFFFFFFFFFFFFFFFULL : 0x1122334455667788ULL;
+        if (!check_decode("mov " + name + ", " + std::to_string(value), 10))
+            return false;
+    }
+    if (!check_decode("mov ebx, 305419896", 5) || !check_decode("nop", 1))
+        return false;
+
+    const auto rejects_decode = [&](const Bytes &input)
+    {
+        std::size_t position = 0;
+        std::string text = "unchanged";
+        return !decoder->decode(registers, input, position, text) &&
+               position == 0 && text == "unchanged";
+    };
+    const Bytes complete(bytes.begin(), bytes.begin() + 10);
+    for (Bytes truncated = complete; truncated.size() > 1;)
+    {
+        truncated.pop_back();
+        if (!rejects_decode(truncated))
+        {
+            std::cerr << "Truncated 64-bit mov changed decoder state\n";
+            return false;
+        }
+    }
+
+    for (const auto mode : {X86Mode::Bits16, X86Mode::Bits32})
+    {
+        cpu.set_mode(mode);
+        Bytes output{0x90};
+        if (cpu.encoder()->encode(registers, "mov", {RegisterOperand{"rax"}, ImmediateOperand{1}}, output) ||
+            output != Bytes{0x90} || !rejects_decode(complete))
+        {
+            std::cerr << "Expected " << cpu.configuration() << " to reject the 64-bit mov form\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool check_configuration_restore()
 {
     X86Cpu cpu(X86Mode::Bits32);
@@ -153,7 +249,7 @@ bool check_configuration_restore()
 int main(int argc, char **argv)
 {
     Source source;
-    if (argc != 2 || !Source::load(argv[1], source))
+    if (argc != 3 || !Source::load(argv[1], source))
     {
         std::cerr << "Could not load the x86 mode example\n";
         return 1;
@@ -220,5 +316,5 @@ int main(int argc, char **argv)
         std::cout << mode.name << " near jump -2: " << hex_bytes(mode.negative_two)
                   << ", far jump " << (supports_far_jump ? "accepted" : "rejected") << '\n';
     }
-    return check_configuration_restore() ? 0 : 1;
+    return check_configuration_restore() && check_mov_imm64(argv[2]) ? 0 : 1;
 }

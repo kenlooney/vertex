@@ -152,6 +152,9 @@ public:
             return decode_near_jump(bytes, offset, text);
         case 0xEA: // Far jump opcode
             return decode_far_jump(bytes, offset, text);
+        case 0x48: // REX.W prefix for 64-bit operand
+            return selected_mode == X86Mode::Bits64 &&
+                   decode_mov_b8(registers, bytes, offset, text, true);
 
         default:
             return false;
@@ -168,24 +171,29 @@ public:
 
 private:
     X86Mode selected_mode = X86Mode::Bits16;
-    bool decode_mov_b8(const RegisterFile &registers, const std::vector<std::uint8_t> &bytes,
-                       std::size_t &offset, std::string &text)
+    bool decode_mov_b8(const RegisterFile &registers,
+                       const std::vector<std::uint8_t> &bytes,
+                       std::size_t &offset, std::string &text,
+                       bool rex_w = false)
     {
-        std::size_t regcode = bytes[offset] & 0x07; // Extract the register code from the opcode
-
-        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const std::size_t default_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const std::size_t register_width = rex_w ? 64 : default_width;
+        const std::size_t prefix_size = rex_w ? 1 : 0;
         const std::size_t immediate_size = register_width / 8;
-        if (bytes.size() - offset < 1 + immediate_size)
+        const std::size_t instruction_size = prefix_size + 1 + immediate_size;
+
+        if (bytes.size() - offset < instruction_size)
         {
             return false;
         }
 
-        std::uint32_t value = 0;
-        for (std::size_t i = 0; i < immediate_size; ++i)
+        const auto opcode = bytes[offset + prefix_size];
+        if ((opcode & 0xF8) != 0xB8)
         {
-            value |= static_cast<std::uint32_t>(bytes[offset + 1 + i]) << (8 * i);
+            return false;
         }
 
+        const auto regcode = opcode & 0x07;
         const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
         const auto *reg = file ? file->getRegisterByCode(regcode, register_width) : nullptr;
         if (!reg)
@@ -193,8 +201,14 @@ private:
             return false;
         }
 
+        std::uint64_t value = 0;
+        for (std::size_t i = 0; i < immediate_size; ++i)
+        {
+            value |= static_cast<std::uint64_t>(bytes[offset + prefix_size + 1 + i]) << (8 * i);
+        }
+
         text = "mov " + reg->getName() + ", " + std::to_string(value);
-        offset += 1 + immediate_size;
+        offset += instruction_size;
         return true;
     }
     bool decode_short_jump(const RegisterFile &registers, const std::vector<std::uint8_t> &bytes, std::size_t &offset, std::string &text)
@@ -367,25 +381,39 @@ private:
         {
             return false;
         }
-        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
-        const std::size_t immediate_size = register_width / 8;
-        const auto max_immediate = (std::uint64_t{1} << register_width) - 1;
-
         const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
         const auto *immediate = std::get_if<ImmediateOperand>(&operands[1]);
-        if (!destination || !immediate || immediate->value > max_immediate)
+        if (!destination || !immediate)
         {
             return false;
         }
 
-        const X86Register *reg = dynamic_cast<const X86Register *>(
+        const auto *reg = dynamic_cast<const X86Register *>(
             registers.getRegisterByName(destination->name));
-        if (!reg || reg->getWidth() != register_width || reg->group_code() > 7)
+        if (!reg || reg->group_code() > 7)
+        {
+            return false;
+        }
+
+        const auto register_width = reg->getWidth();
+        const std::size_t default_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const bool rex_w = selected_mode == X86Mode::Bits64 && register_width == 64;
+        if (register_width != default_width && !rex_w)
         {
             return false;
         }
 
         const auto value = immediate->value;
+        if (!rex_w && (value >> register_width) != 0)
+        {
+            return false;
+        }
+
+        const auto immediate_size = register_width / 8;
+        if (rex_w)
+        {
+            bytes.push_back(0x48);
+        }
         bytes.push_back(static_cast<std::uint8_t>(0xB8 + reg->group_code()));
         for (std::size_t i = 0; i < immediate_size; ++i)
         {

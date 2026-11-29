@@ -193,7 +193,8 @@ public:
         case 0x48: // REX.W prefix for 64-bit operand
             return selected_mode == X86Mode::Bits64 &&
                    decode_mov_b8(registers, bytes, offset, text, true);
-
+        case 0x89: // MOV r/m16, r16 opcode
+            return decode_mov_89(registers, bytes, offset, text);
         default:
             return false;
         }
@@ -261,6 +262,42 @@ private:
         const int raw = bytes[offset + 1];
         const int displacement = raw < 0x80 ? raw : raw - 0x100;
         text = std::string(mnemonic) + " relative " + std::to_string(displacement);
+        offset += 2;
+        return true;
+    }
+    bool decode_mov_89(const RegisterFile &registers,
+                                const std::vector<std::uint8_t> &bytes,
+                                std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 2)
+        {
+            return false;
+        }
+
+        const auto modrm = bytes[offset + 1];
+        if ((modrm & 0xC0) != 0xC0)
+        {
+            return false;
+        }
+
+        const auto source_code = (modrm >> 3) & 0x07;
+        const auto destination_code = modrm & 0x07;
+
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!file)
+        {
+            return false;
+        }
+        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+
+        const auto *source = file->getRegisterByCode(source_code, register_width);
+        const auto *destination = file->getRegisterByCode(destination_code, register_width);
+        if (!source || !destination)
+        {
+            return false;
+        }
+
+        text = "mov " + destination->getName() + ", " + source->getName();
         offset += 2;
         return true;
     }
@@ -420,7 +457,8 @@ private:
                     std::vector<std::uint8_t> &bytes)
     {
         return encode_mov_reg8_imm8(registers, operands, bytes) ||
-               encode_mov_b8(registers, operands, bytes);
+               encode_mov_b8(registers, operands, bytes) ||
+               encode_mov_89(registers, operands, bytes);
     }
     bool encode_mov_b8(const RegisterFile &registers,
                        const std::vector<Operand> &operands,
@@ -482,6 +520,39 @@ private:
         // B0 + rb puts the register code in the opcode.
         const auto opcode = static_cast<std::uint8_t>(0xB0 + form->register_code);
         bytes.insert(bytes.end(), {opcode, form->value});
+        return true;
+    }
+    bool encode_mov_89(const RegisterFile &registers,
+                                const std::vector<Operand> &operands,
+                                std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *source = std::get_if<RegisterOperand>(&operands[1]);
+        if (!destination || !source)
+        {
+            return false;
+        }
+
+        const auto *destination_reg = dynamic_cast<const X86Register *>(
+            registers.getRegisterByName(destination->name));
+        const auto *source_reg = dynamic_cast<const X86Register *>(
+            registers.getRegisterByName(source->name));
+
+        if (!destination_reg || !source_reg ||
+            destination_reg->getWidth() != register_width || source_reg->getWidth() != register_width ||
+            destination_reg->group_code() > 7 || source_reg->group_code() > 7)
+        {
+            return false;
+        }
+        // 89 /r uses ModR/M with mod=11 (register), reg=source, and r/m=destination.
+        const auto modrm = static_cast<std::uint8_t>(0xC0 | (source_reg->group_code() << 3) | destination_reg->group_code());
+        bytes.insert(bytes.end(), {0x89, modrm});
+
         return true;
     }
 

@@ -21,7 +21,7 @@ bool KasmSemanticAnalyzer::analyze(
         {
             if (dirStmt->name() == "code16" || dirStmt->name() == "code32" || dirStmt->name() == "code64")
             {
-                if(!dirStmt->operands().empty())
+                if (!dirStmt->operands().empty())
                 {
                     error = "The '" + dirStmt->name() + "' directive does not take any operands.";
                     return false;
@@ -173,8 +173,15 @@ bool KasmSemanticAnalyzer::analyze(
 
                 const std::vector<Token> count_tokens(tokens.begin(), data);
                 Expression expression;
-                if (!parse_expression(count_tokens, expression, error))
+                std::optional<Span> error_span;
+
+                if (!parse_expression(count_tokens, expression, error, &error_span))
                 {
+                    if (error_span)
+                    {
+                        error_filename_ = dirStmt->filename();
+                        error_span_ = *error_span;
+                    }
                     return false;
                 }
             }

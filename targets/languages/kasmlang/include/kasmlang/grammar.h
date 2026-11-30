@@ -14,6 +14,7 @@
 #include "vertex/common/fixup.h"
 #include <string>
 #include <filesystem>
+#include "vertex/common/source.h"
 
 class KasmGrammar : public Grammar
 {
@@ -168,9 +169,20 @@ private:
         {
             if (const auto *label = dynamic_cast<const LabelStatement *>(statement.get()))
             {
-                if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size(), label->filename()}))
+                if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size(), label->filename(), label->span()}))
                 {
+                    const Symbol *duplicate = symbols.getSymbol(label->name());
+                    Source first_source;
+                    
                     error = "Duplicate label: " + label->name();
+                    if (duplicate && Source::load(duplicate->filename, first_source))
+                    {
+                        const auto [line, column] =
+                            first_source.line_column(duplicate->definition_span.begin);
+                        error += " (first defined at " + duplicate->filename + ":" +
+                                 std::to_string(line) + ":" + std::to_string(column) + ")";
+                    }
+                    set_error_location(label->filename(), label->span());
                     return false;
                 }
                 continue;
@@ -524,9 +536,8 @@ private:
             error = "The selected CPU cannot encode a relative jump";
             return false;
         }
-        fixups.push_back({
-            {target.text, start, bytes.size(), instruction.span(), encoder_key},
-            std::string(cpu->configuration())});
+        fixups.push_back({{target.text, start, bytes.size(), instruction.span(), encoder_key},
+                          std::string(cpu->configuration())});
         return true;
     }
 

@@ -68,8 +68,10 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         return result;
     }
 
-    if (!grammar()->analyze(statements, error))
+    const auto report_grammar_error = [&]()
     {
+        // Move the code from `const auto &error_filename` through
+        // the final `else { diag.report(); }` here.
         const auto &error_filename = grammar()->error_filename();
         const auto &filename = error_filename.empty() ? source.path : error_filename;
         OsasmDiagnostic diag(filename, error, grammar()->error_span());
@@ -91,7 +93,10 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         {
             diag.report();
         }
-
+    };
+    if (!grammar()->analyze(statements, error))
+    {
+        report_grammar_error();
         return result;
     }
 
@@ -130,8 +135,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (!grammar()->collect_bytes(statements, output, *cpu(), error))
     {
-        OsasmDiagnostic diag(source.path, error, Span{0, 0});
-        diag.report();
+        report_grammar_error();
         return result;
     }
 

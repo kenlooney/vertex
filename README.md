@@ -156,13 +156,24 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_include_test$'
 #### Source locations and diagnostics
 
 Labels, instructions, and directives retain their original filenames through
-include expansion. Label symbols also record their defining filename alongside
-their output byte offset. The `osasm_include_filename_test` prints and verifies
-the filename attached to the included directive.
+include expansion. Each label symbol records its output byte offset, defining
+filename, and source span. Jump fixups use the output offset. Diagnostics use
+the span to find the line and column in the defining file. The
+`osasm_include_filename_test` prints and verifies the filename attached to an
+included directive.
 
 An out-of-range `db` operand reports its original file, line, and column.
 For example, `db 256` on line 2 of `location.inc` points to
 `location.inc:2:4`, the start of `256`.
+
+A duplicate-label diagnostic points to the second definition and names the
+first definition's location. Either definition can come from an included
+file. For example, a label indented by four spaces on line 2 of `main.asm`
+can produce:
+
+```text
+Error:main.asm:2:5: Duplicate label: target (first defined at labels.inc:2:3)
+```
 
 To resume chapter 38, carry those locations through parser errors and
 deferred jump fixup errors.

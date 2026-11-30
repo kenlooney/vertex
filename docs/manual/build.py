@@ -158,7 +158,7 @@ def cover(canvas, document):
     canvas.line(MARGIN, 400, WIDTH - MARGIN, 400)
     canvas.setFillColor(colors.HexColor("#DBEAEB"))
     canvas.setFont("Helvetica", 15)
-    canvas.drawString(MARGIN, 366, "Assembling KASM and extending Vertex")
+    canvas.drawString(MARGIN, 366, "Getting started with KASM and OSASM")
     canvas.setStrokeColor(colors.HexColor("#49767E"))
     canvas.line(MARGIN, 67, WIDTH - MARGIN, 67)
     canvas.setFont("Helvetica", 10)

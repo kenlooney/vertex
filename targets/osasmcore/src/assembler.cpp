@@ -16,9 +16,110 @@
 
 #include "osasm/assembler.h"
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <limits>
+#include <sstream>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
+
+namespace
+{
+bool same_path(const std::filesystem::path &left, const std::filesystem::path &right)
+{
+    std::error_code error;
+    if (std::filesystem::equivalent(left, right, error))
+    {
+        return true;
+    }
+    const auto resolved_left = std::filesystem::weakly_canonical(left, error);
+    if (error)
+    {
+        return false;
+    }
+    const auto resolved_right = std::filesystem::weakly_canonical(right, error);
+    return !error && resolved_left == resolved_right;
+}
+
+void write_csv_field(std::ostream &output, std::string_view field)
+{
+    if (field.find_first_of(",\"\r\n") == std::string_view::npos)
+    {
+        output << field;
+        return;
+    }
+    output.put('"');
+    for (const char ch : field)
+    {
+        if (ch == '"')
+        {
+            output.put('"');
+        }
+        output.put(ch);
+    }
+    output.put('"');
+}
+
+bool write_debug_records(std::ostream &output, const DebugMap &map, const Source &main_source,
+                         const std::filesystem::path &map_path, std::string &error)
+{
+    output << "kind,address,length,name,file,line,column\n";
+    std::unordered_map<std::string, Source> included_sources;
+    const auto write_record = [&](std::string_view kind, std::size_t address,
+                                  std::size_t length, std::string_view name,
+                                  const std::string &filename, Span span)
+    {
+        const Source *source = &main_source;
+        if (filename != main_source.path)
+        {
+            const auto [entry, inserted] = included_sources.try_emplace(filename);
+            if (inserted)
+            {
+                if (same_path(map_path, filename))
+                {
+                    error = "Debug map path must differ from its source files";
+                    return false;
+                }
+                if (!Source::load(filename, entry->second))
+                {
+                    error = "Could not read source for debug map: " + filename;
+                    return false;
+                }
+            }
+            source = &entry->second;
+        }
+        const auto [line, column] = source->line_column(span.begin);
+        output << kind << ',' << address << ',' << length << ',';
+        write_csv_field(output, name);
+        output << ',';
+        write_csv_field(output, filename);
+        output << ',' << line << ',' << column << '\n';
+        return true;
+    };
+
+    for (const auto &range : map.byte_ranges)
+    {
+        if (!write_record("bytes", range.offset, range.length, "", range.filename, range.source_span))
+        {
+            return false;
+        }
+    }
+    for (const auto &symbol : map.symbols)
+    {
+        if (!write_record("symbol", symbol.offset, 0, symbol.name, symbol.filename, symbol.definition_span))
+        {
+            return false;
+        }
+    }
+    if (!output)
+    {
+        error = "Failed to write debug records";
+        return false;
+    }
+    return true;
+}
+}
 
 std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     const Source &source,
@@ -30,6 +131,8 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         dynamic_cast<const StringOption *>(options.find("output"));
     const auto *formatOption =
         dynamic_cast<const StringOption *>(options.find("format"));
+    const auto *debugMapOption =
+        dynamic_cast<const StringOption *>(options.find("debug-map"));
 
     auto result = std::make_unique<OsasmAssembleOptionResult>(
         inputOption ? inputOption->value() : "",
@@ -133,10 +236,30 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         return result;
     }
 
-    if (!grammar()->collect_bytes(statements, output, *cpu(), error))
+    DebugMap debug_map;
+    if (!grammar()->collect_bytes(statements, output, *cpu(), error, debugMapOption ? &debug_map : nullptr))
     {
         report_grammar_error();
         return result;
+    }
+
+    std::ostringstream debug_csv;
+    if (debugMapOption)
+    {
+        const auto &map_path = debugMapOption->value();
+        if (map_path.empty() || same_path(map_path, outputOption->value()) ||
+            same_path(map_path, source.path))
+        {
+            OsasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
+            diag.report();
+            return result;
+        }
+        if (!write_debug_records(debug_csv, debug_map, source, map_path, error))
+        {
+            OsasmDiagnostic diag(map_path, error, Span{0, 0});
+            diag.report();
+            return result;
+        }
     }
 
     if (output.size() > static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max()))
@@ -170,6 +293,33 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         OsasmDiagnostic diag(outputOption->value(), "Failed to close output file", Span{0, 0});
         diag.report();
         return result;
+    }
+
+    if (debugMapOption)
+    {
+        const auto &map_path = debugMapOption->value();
+        // Recheck after creating the binary so the filesystem can identify aliases.
+        if (same_path(map_path, outputOption->value()))
+        {
+            OsasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
+            diag.report();
+            return result;
+        }
+        std::ofstream map_file(map_path, std::ios::binary | std::ios::trunc);
+        if (!map_file)
+        {
+            OsasmDiagnostic diag(map_path, "Failed to open debug map", Span{0, 0});
+            diag.report();
+            return result;
+        }
+        map_file << debug_csv.str();
+        map_file.close();
+        if (!map_file)
+        {
+            OsasmDiagnostic diag(map_path, "Failed to write debug map", Span{0, 0});
+            diag.report();
+            return result;
+        }
     }
 
     result = std::make_unique<OsasmAssembleOptionResult>(

@@ -17,10 +17,19 @@
 #pragma once
 #include <string>
 #include "vertex/common/span.h"
+#include <vector>
+#include "vertex/common/symbols.h"
+
 struct DebugByteRange
 {
     std::size_t offset;
     std::size_t length;
     std::string filename;
     Span source_span;
+};
+
+struct DebugMap
+{
+    std::vector<DebugByteRange> byte_ranges;
+    std::vector<Symbol> symbols;
 };

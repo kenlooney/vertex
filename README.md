@@ -178,6 +178,37 @@ Error:main.asm:2:5: Duplicate label: target (first defined at labels.inc:2:3)
 To resume chapter 38, carry those locations through parser errors and
 deferred jump fixup errors.
 
+### CSV debug maps
+
+Pass `--debug-map=<path>` after the CPU plugin path to write a source map
+alongside the assembled binary. For example, from the repository root:
+
+```powershell
+.\bin\Debug\osasm.exe -i examples/debug_map.asm -o build/windows-debug/debug-map.bin .\bin\Debug\x86_cpu.dll --debug-map=build/windows-debug/debug-map.csv
+```
+
+The CSV header is `kind,address,length,name,file,line,column`. Addresses are
+zero-based byte offsets in the binary. Source lines and columns start at one.
+
+- A `bytes` row describes one instruction or data directive that emitted
+  bytes. Its `name` field is empty. Jump fixups patch the bytes inside the
+  recorded range.
+- A `symbol` row names a label at its output offset and gives its definition
+  location with length zero. Multiple labels can share the same offset.
+
+The map uses the original source paths, including paths from included files.
+CSV quoting keeps filenames containing commas in one field. Use a map path
+distinct from the binary and source paths. `osasm` writes the binary first, so
+a map write failure reports an error and leaves the assembled binary on disk.
+
+The `osasm_debug_map_test` assembles [`examples/debug_map.asm`](examples/debug_map.asm)
+with and without the map and verifies identical bytes. Verbose mode prints
+the bytes and CSV.
+
+```powershell
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_debug_map_test$'
+```
+
 ## x86 jumps and fixups
 
 A label records the current output byte offset and emits zero bytes. It can
@@ -487,7 +518,7 @@ class, a registration macro, and a loader.
 | --- | --- | --- | --- | ---: |
 | CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 8 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
-| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 6 |
+| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 7 |
 
 For example, a CPU plugin implements its register file, declares its default data
 endianness, and implements `reset()`:
@@ -520,7 +551,7 @@ Build a plugin with `vertex_add_plugin(<target> <sources...>)`. The example CPU 
 The `osasm` executable accepts input, output, and CPU-plugin paths:
 
 ```sh
-osasm -i <input-file> -o <output-file> <cpu-plugin>
+osasm -i <input-file> -o <output-file> <cpu-plugin> [--debug-map=<path>]
 ```
 
 Plugins exchange C++ objects with Vertex, so build them with a compatible compiler and runtime. Keep plugin-created objects alive only while their plugin is loaded. Bump a plugin kind's ABI version whenever its base class or plugin interface changes.
@@ -533,10 +564,11 @@ CPU ABI **8** adds the optional `Cpu::configure()` and `Cpu::configuration()`
 hooks. The CPU plugin interprets the setting and reports its current setting
 in a form that can be passed back to `configure()`.
 
-Grammar ABI **6** passes a mutable `Cpu &` to the CPU-aware
-`Grammar::collect_bytes()` overload so directives can configure the active
-plugin. Rebuild CPU and grammar plugins against the current headers. The
-loaders reject plugins with mismatched ABI versions.
+Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
+`Grammar::collect_bytes()` overload. The map returns emitted byte ranges
+and label definitions after successful collection. Rebuild CPU and grammar
+plugins against the current headers. The loaders reject plugins with
+mismatched ABI versions.
 
 ## Repository layout
 

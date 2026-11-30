@@ -121,11 +121,14 @@ public:
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
         Cpu &cpu,
-        std::string &error) override
+        std::string &error,
+        DebugMap *debug_map = nullptr) override
     {
         const std::string initial_option(cpu.configuration());
         std::vector<std::uint8_t> bytes;
-        const bool collected = collect_bytes(statements, bytes, cpu.endianness(), &cpu, error);
+        DebugMap collected_map;
+        const bool collected = collect_bytes(statements, bytes, cpu.endianness(), &cpu, error,
+                                             debug_map ? &collected_map : nullptr);
         if (!initial_option.empty() && cpu.configuration() != initial_option &&
             !cpu.configure(initial_option))
         {
@@ -138,6 +141,10 @@ public:
         if (collected)
         {
             output = std::move(bytes);
+            if (debug_map)
+            {
+                *debug_map = std::move(collected_map);
+            }
         }
         return collected;
     }
@@ -154,7 +161,8 @@ private:
         std::vector<std::uint8_t> &output,
         Endianness endianness,
         Cpu *cpu,
-        std::string &error)
+        std::string &error,
+        DebugMap *debug_map = nullptr)
     {
         SymbolTable symbols;
         std::vector<JumpFixup> fixups;
@@ -205,7 +213,7 @@ private:
                 {
                     return false;
                 }
-                if (bytes.size() > start_offset)
+                if (debug_map && bytes.size() > start_offset)
                 {
                     debug_ranges.push_back({start_offset,
                                             bytes.size() - start_offset,
@@ -242,6 +250,9 @@ private:
                 }
                 continue;
             }
+
+            const auto start_offset = bytes.size();
+
             for (const auto &operand : directive->operands())
             {
 
@@ -474,11 +485,24 @@ private:
                     std::cout << "Output Format: " << format << std::endl;
                 }
             }
+            if (debug_map && bytes.size() > start_offset)
+            {
+                debug_ranges.push_back({start_offset,
+                                        bytes.size() - start_offset,
+                                        directive->filename(),
+                                        directive->span()});
+            }
         }
 
         if (!fixups.empty() && !resolve_jump_fixups(fixups, symbols, *cpu, bytes, error))
         {
             return false;
+        }
+
+        if (debug_map)
+        {
+            debug_map->byte_ranges = std::move(debug_ranges);
+            debug_map->symbols = symbols.getSymbols();
         }
 
         output = std::move(bytes);

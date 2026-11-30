@@ -39,6 +39,6 @@ endif()
 install(TARGETS osasm vertex utils kasmlang
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .)
-install(FILES README.md LICENSE DESTINATION .)
+install(FILES Vertex-OSASM-User-Manual.pdf LICENSE DESTINATION .)
 
 include(CPack)

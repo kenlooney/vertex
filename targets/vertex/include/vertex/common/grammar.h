@@ -23,6 +23,8 @@
 #include <cstdint>
 #include <vector>
 #include "cpu.h"
+#include "source_map.h"
+
 class Grammar
 {
 public:
@@ -52,8 +54,14 @@ public:
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
         Cpu &cpu,
-        std::string &error)
+        std::string &error,
+        DebugMap *debug_map = nullptr)
     {
+        if (debug_map)
+        {
+            error = "This grammar does not support debug maps";
+            return false;
+        }
         return collect_bytes(statements, output, cpu.endianness(), error);
     }
 

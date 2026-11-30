@@ -1,0 +1,35 @@
+/*
+ * Copyright (C) 2026 Kenneth Looney
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ */
+
+#pragma once
+#include <string>
+#include "vertex/common/span.h"
+#include <vector>
+#include "vertex/common/symbols.h"
+
+struct DebugByteRange
+{
+    std::size_t offset;
+    std::size_t length;
+    std::string filename;
+    Span source_span;
+};
+
+struct DebugMap
+{
+    std::vector<DebugByteRange> byte_ranges;
+    std::vector<Symbol> symbols;
+};

@@ -25,11 +25,16 @@
 
 int main(int argc, char* argv[]) {
     using namespace std::string_view_literals;
-    if (argc != 6 ||
+    const auto debugMapPrefix = "--debug-map="sv;
+    const auto debugMapArgument = argc == 7 ? std::string_view(argv[6]) : std::string_view{};
+    if ((argc != 6 && argc != 7) ||
         (argv[1] != "-i"sv && argv[1] != "--input"sv) ||
         (argv[3] != "-o"sv && argv[3] != "--output"sv) ||
-        argv[2][0] == '\0' || argv[4][0] == '\0' || argv[5][0] == '\0') {
-        std::cerr << "Usage: osasm (-i|--input) <input-file> (-o|--output) <output-file> <cpu-plugin>\n";
+        argv[2][0] == '\0' || argv[4][0] == '\0' || argv[5][0] == '\0' ||
+        (argc == 7 && (debugMapArgument.substr(0, debugMapPrefix.size()) != debugMapPrefix ||
+                       debugMapArgument.size() == debugMapPrefix.size()))) {
+        std::cerr << "Usage: osasm (-i|--input) <input-file> (-o|--output) <output-file> "
+                     "<cpu-plugin> [--debug-map=<path>]\n";
         return 1;
     }
 
@@ -63,7 +68,10 @@ int main(int argc, char* argv[]) {
     Options options;
     options.add(std::make_unique<StringOption>("input", argv[2]));
     options.add(std::make_unique<StringOption>("output", outputFileName));
-    
+    if (!debugMapArgument.empty()) {
+        options.add(std::make_unique<StringOption>("debug-map",
+            std::string(debugMapArgument.substr(debugMapPrefix.size()))));
+    }
 
     auto result = assembler.assemble(source, options);
 

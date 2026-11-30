@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(vertex VERSION 0.18.0 LANGUAGES C CXX)
+project(vertex VERSION 0.19.0 LANGUAGES C CXX)
 
 
 set(CMAKE_C_STANDARD 11)
@@ -39,6 +39,6 @@ endif()
 install(TARGETS osasm vertex utils kasmlang
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .)
-install(FILES README.md LICENSE DESTINATION .)
+install(FILES Vertex-OSASM-User-Manual.pdf LICENSE DESTINATION .)
 
 include(CPack)

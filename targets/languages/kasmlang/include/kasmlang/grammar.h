@@ -14,6 +14,8 @@
 #include "vertex/common/fixup.h"
 #include <string>
 #include <filesystem>
+#include "vertex/common/source.h"
+#include "vertex/common/source_map.h"
 
 class KasmGrammar : public Grammar
 {
@@ -119,11 +121,14 @@ public:
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
         Cpu &cpu,
-        std::string &error) override
+        std::string &error,
+        DebugMap *debug_map = nullptr) override
     {
         const std::string initial_option(cpu.configuration());
         std::vector<std::uint8_t> bytes;
-        const bool collected = collect_bytes(statements, bytes, cpu.endianness(), &cpu, error);
+        DebugMap collected_map;
+        const bool collected = collect_bytes(statements, bytes, cpu.endianness(), &cpu, error,
+                                             debug_map ? &collected_map : nullptr);
         if (!initial_option.empty() && cpu.configuration() != initial_option &&
             !cpu.configure(initial_option))
         {
@@ -136,6 +141,10 @@ public:
         if (collected)
         {
             output = std::move(bytes);
+            if (debug_map)
+            {
+                *debug_map = std::move(collected_map);
+            }
         }
         return collected;
     }
@@ -152,7 +161,8 @@ private:
         std::vector<std::uint8_t> &output,
         Endianness endianness,
         Cpu *cpu,
-        std::string &error)
+        std::string &error,
+        DebugMap *debug_map = nullptr)
     {
         SymbolTable symbols;
         std::vector<JumpFixup> fixups;
@@ -163,14 +173,26 @@ private:
         }
 
         std::vector<std::uint8_t> bytes;
+        std::vector<DebugByteRange> debug_ranges;
 
         for (const auto &statement : statements)
         {
             if (const auto *label = dynamic_cast<const LabelStatement *>(statement.get()))
             {
-                if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size(), label->filename()}))
+                if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size(), label->filename(), label->span()}))
                 {
+                    const Symbol *duplicate = symbols.getSymbol(label->name());
+                    Source first_source;
+
                     error = "Duplicate label: " + label->name();
+                    if (duplicate && Source::load(duplicate->filename, first_source))
+                    {
+                        const auto [line, column] =
+                            first_source.line_column(duplicate->definition_span.begin);
+                        error += " (first defined at " + duplicate->filename + ":" +
+                                 std::to_string(line) + ":" + std::to_string(column) + ")";
+                    }
+                    set_error_location(label->filename(), label->span());
                     return false;
                 }
                 continue;
@@ -178,6 +200,8 @@ private:
 
             if (const auto *instruction = dynamic_cast<const InstructionStatement *>(statement.get()))
             {
+                const auto start_offset = bytes.size();
+
                 if (instruction->name() == "jmp")
                 {
                     if (!collect_jump(*instruction, cpu, bytes, fixups, error))
@@ -188,6 +212,13 @@ private:
                 else if (!collect_instruction(*instruction, cpu, bytes, error))
                 {
                     return false;
+                }
+                if (debug_map && bytes.size() > start_offset)
+                {
+                    debug_ranges.push_back({start_offset,
+                                            bytes.size() - start_offset,
+                                            instruction->filename(),
+                                            instruction->span()});
                 }
                 continue;
             }
@@ -219,6 +250,9 @@ private:
                 }
                 continue;
             }
+
+            const auto start_offset = bytes.size();
+
             for (const auto &operand : directive->operands())
             {
 
@@ -451,11 +485,24 @@ private:
                     std::cout << "Output Format: " << format << std::endl;
                 }
             }
+            if (debug_map && bytes.size() > start_offset)
+            {
+                debug_ranges.push_back({start_offset,
+                                        bytes.size() - start_offset,
+                                        directive->filename(),
+                                        directive->span()});
+            }
         }
 
         if (!fixups.empty() && !resolve_jump_fixups(fixups, symbols, *cpu, bytes, error))
         {
             return false;
+        }
+
+        if (debug_map)
+        {
+            debug_map->byte_ranges = std::move(debug_ranges);
+            debug_map->symbols = symbols.getSymbols();
         }
 
         output = std::move(bytes);
@@ -524,9 +571,8 @@ private:
             error = "The selected CPU cannot encode a relative jump";
             return false;
         }
-        fixups.push_back({
-            {target.text, start, bytes.size(), instruction.span(), encoder_key},
-            std::string(cpu->configuration())});
+        fixups.push_back({{target.text, start, bytes.size(), instruction.span(), encoder_key},
+                          std::string(cpu->configuration())});
         return true;
     }
 

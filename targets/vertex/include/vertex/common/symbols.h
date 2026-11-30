@@ -17,6 +17,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include "span.h"
 
 enum class SymbolType
 {
@@ -29,6 +30,7 @@ struct Symbol
     std::string name;
     std::size_t offset;
     std::string filename;
+    Span definition_span{};
 };
 
 class SymbolTable

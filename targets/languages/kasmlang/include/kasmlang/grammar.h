@@ -15,6 +15,7 @@
 #include <string>
 #include <filesystem>
 #include "vertex/common/source.h"
+#include "vertex/common/source_map.h"
 
 class KasmGrammar : public Grammar
 {
@@ -164,6 +165,7 @@ private:
         }
 
         std::vector<std::uint8_t> bytes;
+        std::vector<DebugByteRange> debug_ranges;
 
         for (const auto &statement : statements)
         {
@@ -173,7 +175,7 @@ private:
                 {
                     const Symbol *duplicate = symbols.getSymbol(label->name());
                     Source first_source;
-                    
+
                     error = "Duplicate label: " + label->name();
                     if (duplicate && Source::load(duplicate->filename, first_source))
                     {
@@ -190,6 +192,8 @@ private:
 
             if (const auto *instruction = dynamic_cast<const InstructionStatement *>(statement.get()))
             {
+                const auto start_offset = bytes.size();
+
                 if (instruction->name() == "jmp")
                 {
                     if (!collect_jump(*instruction, cpu, bytes, fixups, error))
@@ -200,6 +204,13 @@ private:
                 else if (!collect_instruction(*instruction, cpu, bytes, error))
                 {
                     return false;
+                }
+                if (bytes.size() > start_offset)
+                {
+                    debug_ranges.push_back({start_offset,
+                                            bytes.size() - start_offset,
+                                            instruction->filename(),
+                                            instruction->span()});
                 }
                 continue;
             }

@@ -72,10 +72,13 @@ are written least significant byte first.
 | --- | --- | --- | --- |
 | `code16` | `ax`, `cx`, `dx`, `bx`, `sp`, `bp`, `si`, `di` | `B8`–`BF` | `0`–`0xFFFF` in two bytes |
 | `code32`, `code64` | `eax`, `ecx`, `edx`, `ebx`, `esp`, `ebp`, `esi`, `edi` | `B8`–`BF` | `0`–`0xFFFFFFFF` in four bytes |
+| `code64` | `rax`, `rcx`, `rdx`, `rbx`, `rsp`, `rbp`, `rsi`, `rdi` | `48` + `B8`–`BF` | `0`–`0xFFFFFFFFFFFFFFFF` in eight bytes |
 
 `mov bx, 0x1234` emits `BB 34 12` in `code16`. In `code32` or `code64`,
-`mov ebx, 0x12345678` emits `BB 78 56 34 12`. The decoder uses the active
-mode to choose the register and immediate width.
+`mov ebx, 0x12345678` emits `BB 78 56 34 12`. In `code64`,
+`mov rax, 0x1122334455667788` emits `48 B8 88 77 66 55 44 33 22 11`.
+The decoder uses the active mode and the REX.W prefix (`48`) to choose the
+register and immediate width.
 
 KASM passes register names, evaluated immediates, resolved displacements, or
 far addresses to the CPU encoder. The x86 encoder looks up the instruction
@@ -93,6 +96,22 @@ and expose it through `endianness()`. The x86 plugin declares `Endianness::Littl
 The collector uses this setting for multi-byte data emission.
 Endianness does not change `db` output: operands always stay in source order.
 `dw`, `dd`, and `dq` serialize each value in the selected CPU's data byte order.
+
+### x86 register-to-register moves
+
+`mov destination, source` accepts two general-purpose registers of the same
+width. The following examples use the register-only form of opcode `89`.
+
+| KASM mode | Example | Encoded bytes |
+| --- | --- | --- |
+| `code16` | `mov ax, bx` | `89 D8` |
+| `code32`, `code64` | `mov eax, ebx` | `89 D8` |
+| `code64` | `mov rax, rbx` | `48 89 D8` |
+
+The ModR/M byte uses `mod=11` for register operands. Its `reg` field holds
+the source register code, and its `r/m` field holds the destination code.
+The decoder uses the mode and REX.W prefix to look up both names. This form
+supports the eight registers listed above for each width.
 
 ### Repeating data and padding
 
@@ -221,6 +240,16 @@ The near jump ends at byte `3` and targets byte `4`, so its displacement is
 `+1`. The short jump ends at byte `11` and targets byte `0`, so its displacement
 is `-11`, encoded as `F5`. The far jump carries its segment and offset in the
 instruction, so it uses no label lookup or fixup.
+
+### Short conditional branches
+
+The x86 encoder and decoder support all 16 short conditional branch opcodes
+`70`–`7F` in each mode. In opcode order they are `jo`, `jno`, `jc`, `jnc`,
+`jz`, `jnz`, `jbe`, `ja`, `js`, `jns`, `jp`, `jnp`, `jl`, `jnl`, `jle`,
+and `jnle`. Each takes a signed one-byte displacement from the end of the
+instruction. For example, the encoder API accepts `jz` with
+`RelativeOperand{-2}` and emits `74 FE`, which decodes as `jz relative -2`.
+KASM label fixups currently handle the unconditional `jmp` and `jmp near` forms.
 
 ### Adding another jump form
 
@@ -375,10 +404,12 @@ cmake --build build/windows-debug --config Debug --target osasm_x86_decode_test
 ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 ```
 
-The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (`mov reg8, imm8`),
-`B8`–`BF` (mode-dependent register-immediate `mov`), `EB` (short jump),
+The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
+`mov`), `B8`–`BF` (wider register-immediate `mov`), and `89` (register-to-register
+`mov`). The `48` prefix selects the 64-bit forms of `B8`–`BF` and `89`.
+Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
 `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
-Short and near jumps print a signed displacement. Far jumps print `segment:offset` in
+Relative jumps print a signed displacement. Far jumps print `segment:offset` in
 decimal. Each successful call writes one instruction and advances the byte
 offset. Unknown opcodes, truncated instructions, and end of input return
 `false` and preserve the offset and text. Disassembly is currently available

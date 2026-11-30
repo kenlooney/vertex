@@ -5,6 +5,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "vertex/common/span.h"
 
 struct Node {
     static constexpr std::size_t no_child =
@@ -14,6 +15,7 @@ struct Node {
     std::uint64_t value = 0;
     std::size_t left = no_child;
     std::size_t right = no_child;
+    Span span;
 };
 
 struct Expression {

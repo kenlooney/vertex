@@ -7,13 +7,15 @@
 #include <string>
 #include <vector>
 
-int main() {
+int main()
+{
     KasmGrammar grammar;
     std::vector<std::unique_ptr<Statement>> statements;
     std::string error;
-    struct ByteCase {
-        const char* name;
-        const char* source;
+    struct ByteCase
+    {
+        const char *name;
+        const char *source;
         std::vector<std::uint8_t> little;
         std::vector<std::uint8_t> big;
     };
@@ -77,31 +79,37 @@ int main() {
     };
     const Endianness byte_orders[] = {Endianness::Little, Endianness::Big};
     int failures = 0;
-    for(const auto& test : cases) {
+    for (const auto &test : cases)
+    {
         grammar.set_source(Source{"bytes.asm", test.source});
         statements.clear();
-        if(!grammar.parse_statements(statements, error)) {
+        if (!grammar.parse_statements(statements, error))
+        {
             std::cerr << test.name << " parsing failed: " << error << '\n';
             ++failures;
             continue;
         }
-        for(const auto order : byte_orders) {
-            const char* order_name = order == Endianness::Little ? "Little" : "Big";
-            const auto& expected = order == Endianness::Little ? test.little : test.big;
+        for (const auto order : byte_orders)
+        {
+            const char *order_name = order == Endianness::Little ? "Little" : "Big";
+            const auto &expected = order == Endianness::Little ? test.little : test.big;
             std::vector<std::uint8_t> output;
-            if(!grammar.collect_bytes(statements, output, order, error)) {
+            if (!grammar.collect_bytes(statements, output, order, error))
+            {
                 std::cerr << test.name << ' ' << order_name
                           << " collection failed: " << error << '\n';
                 ++failures;
                 continue;
             }
-            if(output != expected) {
+            if (output != expected)
+            {
                 std::cerr << test.name << ' ' << order_name << " produced unexpected bytes\n";
                 ++failures;
                 continue;
             }
             std::cout << test.name << ' ' << order_name << " bytes:";
-            for(const auto byte : output) {
+            for (const auto byte : output)
+            {
                 std::cout << ' ' << static_cast<unsigned>(byte);
             }
             std::cout << '\n';
@@ -113,29 +121,35 @@ int main() {
         "format testformat\ndb 0xAA\ndw 0x1234\n",
     });
     statements.clear();
-    if(!grammar.parse_statements(statements, error) ||
-        !grammar.analyze(statements, error)) {
+    if (!grammar.parse_statements(statements, error) ||
+        !grammar.analyze(statements, error))
+    {
         std::cerr << "Format debug fixture failed: " << error << '\n';
         ++failures;
-    } else {
-        for(const auto order : byte_orders) {
-            const char* order_name = order == Endianness::Little ? "Little" : "Big";
+    }
+    else
+    {
+        for (const auto order : byte_orders)
+        {
+            const char *order_name = order == Endianness::Little ? "Little" : "Big";
             std::vector<std::uint8_t> output;
             std::ostringstream debug_output;
-            auto* previous_buffer = std::cout.rdbuf(debug_output.rdbuf());
+            auto *previous_buffer = std::cout.rdbuf(debug_output.rdbuf());
             const bool collected = grammar.collect_bytes(statements, output, order, error);
             std::cout.rdbuf(previous_buffer);
 
-            if(!collected) {
+            if (!collected)
+            {
                 std::cerr << order_name << " format collection failed: " << error << '\n';
                 ++failures;
                 continue;
             }
             const std::vector<std::uint8_t> expected = order == Endianness::Little
-                ? std::vector<std::uint8_t>{0xAA, 0x34, 0x12}
-                : std::vector<std::uint8_t>{0xAA, 0x12, 0x34};
-            if(output != expected ||
-                debug_output.str() != "Output Format: testformat\n") {
+                                                           ? std::vector<std::uint8_t>{0xAA, 0x34, 0x12}
+                                                           : std::vector<std::uint8_t>{0xAA, 0x12, 0x34};
+            if (output != expected ||
+                debug_output.str() != "Output Format: testformat\n")
+            {
                 std::cerr << order_name << " format debug message or bytes did not match\n";
                 ++failures;
                 continue;
@@ -145,7 +159,7 @@ int main() {
         }
     }
 
-    const char* invalid_directives[] = {
+    const char *invalid_directives[] = {
         "db 256",
         "dw 65536",
         "dd 4294967296",
@@ -159,30 +173,36 @@ int main() {
         "repeat (2 +) db 0",
         "repeat 3 db 0, 9",
     };
-    for(const auto* directive : invalid_directives) {
+    for (const auto *directive : invalid_directives)
+    {
         grammar.set_source(Source{"invalid-bytes.asm", std::string("db 1\n") + directive + "\n"});
         statements.clear();
-        if(!grammar.parse_statements(statements, error)) {
+        if (!grammar.parse_statements(statements, error))
+        {
             std::cerr << "Failed to parse invalid fixture " << directive << ": " << error << '\n';
             ++failures;
             continue;
         }
         error.clear();
-        if(grammar.analyze(statements, error) || error.empty()) {
+        if (grammar.analyze(statements, error) || error.empty())
+        {
             std::cerr << "Semantic analysis did not reject with an error: " << directive << '\n';
             ++failures;
         }
-        for(const auto order : byte_orders) {
-            const char* order_name = order == Endianness::Little ? "Little" : "Big";
+        for (const auto order : byte_orders)
+        {
+            const char *order_name = order == Endianness::Little ? "Little" : "Big";
             const std::vector<std::uint8_t> original{0xCC};
             std::vector<std::uint8_t> output = original;
             error.clear();
-            if(grammar.collect_bytes(statements, output, order, error)) {
+            if (grammar.collect_bytes(statements, output, order, error))
+            {
                 std::cerr << order_name << " accepted invalid directive: " << directive << '\n';
                 ++failures;
                 continue;
             }
-            if(error.empty() || output != original) {
+            if (error.empty() || output != original)
+            {
                 std::cerr << order_name << " rejection lacked an error or modified output: "
                           << directive << '\n';
                 ++failures;
@@ -190,6 +210,52 @@ int main() {
             }
             std::cout << order_name << " rejected " << directive
                       << "; output unchanged: " << error << '\n';
+        }
+    }
+
+    grammar.set_source(Source{"repeat-error.asm", "repeat 1 + ) db 0\n"});
+    statements.clear();
+
+    if (!grammar.parse_statements(statements, error))
+    {
+        std::cerr << "Failed to parse repeat statement: " << error << '\n';
+        ++failures;
+    }
+    else if (grammar.analyze(statements, error))
+    {
+        std::cerr << "Expected the repeat count to fail\n";
+        ++failures;
+    }
+    else if (grammar.error_filename() != "repeat-error.asm" ||
+             grammar.error_span().begin != 11 ||
+             grammar.error_span().end != 12)
+    {
+        std::cerr << "Expected the error to point at ')'\n";
+        ++failures;
+    }
+
+    grammar.set_source(Source{"repeat-eval.asm", "repeat 1 / 0 db 0\n"});
+    statements.clear();
+
+    if (!grammar.parse_statements(statements, error))
+    {
+        std::cerr << "Failed to parse repeat statement: " << error << '\n';
+        ++failures;
+    }
+    else
+    {
+        std::vector<std::uint8_t> evaluation_output;
+        if (grammar.collect_bytes(statements, evaluation_output, Endianness::Little, error))
+        {
+            std::cerr << "Expected division by zero to fail\n";
+            ++failures;
+        }
+        else if (grammar.error_filename() != "repeat-eval.asm" ||
+                 grammar.error_span().begin != 7 ||
+                 grammar.error_span().end != 12)
+        {
+            std::cerr << "Expected the error to point at '1 / 0'\n";
+            ++failures;
         }
     }
 

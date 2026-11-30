@@ -1,25 +1,20 @@
-# OSASM CLI reference
+# OSASM command reference
 
-## Invocation
+## Command format
 
 ```text
-osasm (-i|--input) <input-file> (-o|--output) <output-file>
-      <cpu-plugin> [--debug-map=<path>]
+osasm -i <source> -o <binary> <cpu-plugin> [--debug-map=<path>]
 ```
 
-Enter the invocation on one shell line. The CLI expects the arguments in the order shown. Use these option names exactly and provide a value for every supplied option.
+Enter the command on one line in the order shown. Use the executable name for your platform, as in the quick start.
 
-- `-i` or `--input` takes the KASM source path as the next argument.
-- `-o` or `--output` takes the destination binary path as the next argument.
-- `<cpu-plugin>` is the runtime library path. Use an explicit relative or absolute path, such as `./x86_cpu.so` or `.\x86_cpu.dll`.
-- `--debug-map=<path>` writes the optional CSV sidecar. The equals sign and the path belong to the same argument. Put this option last.
+- `-i` or `--input` selects the source file.
+- `-o` or `--output` names the binary to create.
+- `<cpu-plugin>` is the path to the plugin you want OSASM to use.
+- `--debug-map=<path>` also creates a CSV showing where the bytes and labels came from. Put this optional argument last.
 
-Quote paths containing spaces. For a map with spaces, quote the entire argument, for example `"--debug-map=my maps/hello.csv"`. Create the destination directories before running OSASM and choose distinct paths for source, binary, and map.
+For paths with spaces, use quotes. For example, quote the whole map argument as `"--debug-map=my maps/hello.csv"`. Create output folders before running OSASM and use separate paths for your source, binary, and map.
 
-## Output and exit status
+## What happens when you run it
 
-OSASM writes raw binary by default. `format raw` is the explicit source form. The CLI exposes CPU selection through the plugin path and x86 mode through KASM source directives.
-
-Exit code `0` means the requested output was written and the CPU plugin closed successfully. Exit code `1` covers invalid command lines, plugin or input failures, assembly errors, and output failures.
-
-Assembly checks complete before the binary is opened. On a successful write, an existing binary is replaced. A write failure can leave a partial file. OSASM writes the optional map after the binary, so a map write failure can leave a complete binary even though the command exits with an error.
+OSASM writes a raw binary to the output path you specified. A successful run replaces an existing binary at that path. Your shell receives exit code `0` for success or `1` for an error. If writing the optional map fails, the assembled binary may still be available.

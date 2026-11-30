@@ -1,39 +1,36 @@
 # OSASM quick start
 
-## Assemble a file
+OSASM is the flagship Vertex assembler. It reads a KASM source file and produces a raw binary. Use that binary in a project or tool that controls how the bytes are loaded.
 
-Open a shell in the directory containing OSASM and the x86 plugin. Save this KASM program as `hello.asm` in the same directory:
+## Create a source file
+
+Save the following as `hello.asm` in the folder where you plan to run OSASM.
 
 ```asm
 code16
 start:
-    mov al, 6 * 7
-    jmp done
-    db 0xAA
-done:
+    mov al, 42
     nop
 ```
 
-On Windows, run these PowerShell commands:
+## Assemble it
+
+On Windows, run this in PowerShell.
 
 ```powershell
 .\osasm.exe -i hello.asm -o hello.bin .\x86_cpu.dll
-Format-Hex -Path hello.bin
 ```
 
-On Linux or macOS, run:
+On Linux or macOS, run this in your terminal.
 
 ```sh
 ./osasm -i hello.asm -o hello.bin ./x86_cpu.so
-od -An -tx1 -v hello.bin
 ```
 
-## Check the bytes
+The command reads `hello.asm`, uses the x86 plugin, and creates `hello.bin` in the current folder.
 
-```text
-B0 2A EB 01 AA 90
-```
+## Check the result
 
-`B0 2A` moves 42 into `al`. The short jump `EB 01` moves forward one byte from the end of the jump, over the data byte `AA`, to the `nop` at byte offset 5. Labels and `code16` emit zero bytes. Inspect `hello.bin` as data using the commands above.
+Open `hello.bin` in a hex viewer. On Windows you can run `Format-Hex -Path hello.bin`. On Linux or macOS you can run `od -An -tx1 -v hello.bin`.
 
-To see the source locations for these bytes, append `--debug-map=hello.csv` after the CPU plugin path in the assembly command. The debug map chapter explains the CSV fields.
+You should see three bytes, `B0 2A 90`. That confirms your first source file assembled successfully.

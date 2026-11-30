@@ -75,6 +75,73 @@ bool check_far_jump(X86Cpu &cpu, bool supported)
     return !encoded && bytes.empty() && !decoded && offset == 0 && text == "unchanged";
 }
 
+bool check_interrupts(X86Cpu &cpu)
+{
+    const auto &registers = *cpu.register_file();
+    for (const std::uint64_t number : {0ULL, 128ULL, 255ULL})
+    {
+        Bytes bytes{0x90};
+        const Bytes expected{0x90, 0xCD, static_cast<std::uint8_t>(number)};
+        if (!cpu.encoder()->encode(registers, "int", {ImmediateOperand{number}}, bytes) ||
+            bytes != expected)
+        {
+            std::cerr << "Failed to encode int " << number << '\n';
+            return false;
+        }
+
+        std::size_t offset = 1;
+        std::string text;
+        if (!cpu.decoder()->decode(registers, bytes, offset, text) ||
+            offset != bytes.size() || text != "int " + std::to_string(number))
+        {
+            std::cerr << "Failed to decode int " << number << '\n';
+            return false;
+        }
+    }
+
+    const std::vector<std::vector<Operand>> invalid_operands = {
+        {},
+        {ImmediateOperand{256}},
+        {RegisterOperand{"al"}},
+        {ImmediateOperand{1}, ImmediateOperand{2}},
+    };
+    for (const auto &operands : invalid_operands)
+    {
+        Bytes bytes{0x90};
+        if (cpu.encoder()->encode(registers, "int", operands, bytes) || bytes != Bytes{0x90})
+        {
+            std::cerr << "Invalid interrupt operands were accepted or changed output\n";
+            return false;
+        }
+    }
+
+    const Bytes truncated{0x90, 0xCD};
+    std::size_t offset = 1;
+    std::string text = "unchanged";
+    if (cpu.decoder()->decode(registers, truncated, offset, text) ||
+        offset != 1 || text != "unchanged")
+    {
+        std::cerr << "Truncated interrupt changed the decoder output\n";
+        return false;
+    }
+
+    KasmGrammar grammar;
+    grammar.set_source(Source{"interrupt-test.asm", "int 0\nint 0x80\nint 255\n"});
+    std::vector<std::unique_ptr<Statement>> statements;
+    Bytes assembly;
+    std::string error;
+    const Bytes expected{0xCD, 0x00, 0xCD, 0x80, 0xCD, 0xFF};
+    if (!grammar.parse_statements(statements, error) ||
+        !grammar.collect_bytes(statements, assembly, cpu, error) || assembly != expected)
+    {
+        std::cerr << "Interrupt assembly failed: " << error << '\n';
+        return false;
+    }
+
+    std::cout << cpu.configuration() << " interrupt bytes: " << hex_bytes(assembly) << '\n';
+    return true;
+}
+
 bool check_mov_immediates(X86Cpu &cpu, X86Mode mode)
 {
     const bool narrow = mode == X86Mode::Bits16;
@@ -308,6 +375,7 @@ int main(int argc, char **argv)
             !rejects_near_jump(cpu, -mode.limit - 1) ||
             !rejects_near_jump(cpu, mode.limit) ||
             !check_far_jump(cpu, supports_far_jump) ||
+            !check_interrupts(cpu) ||
             !check_mov_immediates(cpu, mode.mode))
         {
             std::cerr << mode.name << " codec checks failed\n";

@@ -6,7 +6,8 @@ Vertex is an experimental framework with interchangeable CPU, language, and
 grammar components. Its assembler, **osasm**, translates KASM (Ken's Assembly
 Language) to raw binary using a runtime-loaded CPU plugin. The x86 plugin can
 encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
-supports immediate far jumps in 16-bit mode.
+supports immediate far jumps in 16-bit mode and software interrupts in all
+three modes.
 
 ## What exists today
 
@@ -83,6 +84,19 @@ register and immediate width.
 KASM passes register names, evaluated immediates, resolved displacements, or
 far addresses to the CPU encoder. The x86 encoder looks up the instruction
 form in its table and calls a helper that writes the bytes.
+
+### x86 software interrupts
+
+`int` takes one immediate expression in the range `0`–`255` in `code16`,
+`code32`, and `code64`. The encoder emits `CD` followed by the interrupt
+number; for example, `int 0x80` emits `CD 80`. The decoder reads both bytes
+and renders the interrupt number in decimal, such as `int 128`. An incomplete
+`CD` instruction is rejected without advancing the decoder.
+
+This is the two-byte `INT imm8` form, including for `int 3` (`CD 03`); the
+separate one-byte `INT3` opcode is not implemented. What happens when the
+instruction executes depends on the target environment and its interrupt
+handlers.
 
 `OsasmAssembler::assemble` writes the collected bytes to the specified output file
 in binary mode, replacing any existing contents. Validation and collection finish
@@ -426,6 +440,8 @@ in all three modes and prints the emitted bytes. It checks forward and backward
 fixups, near-jump round trips and signed limits, truncated input, and the
 immediate far-jump restriction. It also round-trips all eight `B8`–`BF`
 `mov` opcodes in each mode and checks the offset of a following instruction.
+Interrupt tests cover assembly and round trips for `0`, `128`, and `255`,
+invalid operands, and truncated input in each mode.
 
 ```powershell
 cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
@@ -466,7 +482,8 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
 `mov`), `B8`–`BF` (wider register-immediate `mov`), and `89` (register-to-register
-`mov`). The `48` prefix selects the 64-bit forms of `B8`–`BF` and `89`.
+`mov`). It also recognizes `CD` followed by an interrupt number. The `48`
+prefix selects the 64-bit forms of `B8`–`BF` and `89`.
 Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
 `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
 Relative jumps print a signed displacement. Far jumps print `segment:offset` in

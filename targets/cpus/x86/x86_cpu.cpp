@@ -25,6 +25,7 @@
 #include "vertex/common/decoder.h"
 #include <string>
 #include <array>
+#include <iostream>
 
 class X86Register : public Register
 {
@@ -202,6 +203,8 @@ public:
             return decode_mov_b8(registers, bytes, offset, text, true);
         case 0x89: // MOV r/m16, r16 opcode
             return decode_mov_89(registers, bytes, offset, text);
+        case 0xCD: // INT opcode
+            return decode_interrupt(registers, bytes, offset, text);
         default:
             return false;
         }
@@ -217,6 +220,19 @@ public:
 
 private:
     X86Mode selected_mode = X86Mode::Bits16;
+    bool decode_interrupt(const RegisterFile &registers,
+                          const std::vector<std::uint8_t> &bytes,
+                          std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 2)
+        {
+            return false;
+        }
+        const auto interrupt_number = bytes[offset + 1];
+        text = "int " + std::to_string(interrupt_number);
+        offset += 2;
+        return true;
+    }
     bool decode_mov_b8(const RegisterFile &registers,
                        const std::vector<std::uint8_t> &bytes,
                        std::size_t &offset, std::string &text,
@@ -615,6 +631,31 @@ private:
         bytes.push_back(0x90);
         return true;
     }
+    bool encode_interrupt(const RegisterFile &, const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+       
+        if (operands.size() != 1)
+        {
+            std::cerr << "Interrupt instruction requires exactly one operand\n";
+            return false;
+        }
+        const auto *immediate = std::get_if<ImmediateOperand>(&operands.front());
+        if (!immediate)
+        {
+            std::cerr << "Interrupt instruction requires an immediate operand\n";
+            return false;
+        }
+        const auto interrupt_number = immediate->value;
+        if (interrupt_number < 0 || interrupt_number > 255)
+        {
+            std::cerr << "Interrupt number must be between 0 and 255\n";
+            return false;
+        }
+        bytes.push_back(0xCD);
+        bytes.push_back(static_cast<std::uint8_t>(interrupt_number));
+        return true;
+    }
 
     bool encode_near_jump(const RegisterFile &, const std::vector<Operand> &operands,
                           std::vector<std::uint8_t> &bytes)
@@ -702,7 +743,8 @@ private:
         {"nop", &X86Encoder::encode_nop},
         {"jmp", &X86Encoder::encode_short_jump},
         {"jmp near", &X86Encoder::encode_near_jump},
-        {"jmp far", &X86Encoder::encode_far_jump}};
+        {"jmp far", &X86Encoder::encode_far_jump},
+        {"int", &X86Encoder::encode_interrupt}};
 };
 class X86Cpu : public Cpu
 {

@@ -190,9 +190,16 @@ public:
             return decode_near_jump(bytes, offset, text);
         case 0xEA: // Far jump opcode
             return decode_far_jump(bytes, offset, text);
-        case 0x48: // REX.W prefix for 64-bit operand
-            return selected_mode == X86Mode::Bits64 &&
-                   decode_mov_b8(registers, bytes, offset, text, true);
+        case 0x48:
+            if (selected_mode != X86Mode::Bits64 || bytes.size() - offset < 2)
+            {
+                return false;
+            }
+            if (bytes[offset + 1] == 0x89)
+            {
+                return decode_mov_89(registers, bytes, offset, text, true);
+            }
+            return decode_mov_b8(registers, bytes, offset, text, true);
         case 0x89: // MOV r/m16, r16 opcode
             return decode_mov_89(registers, bytes, offset, text);
         default:
@@ -266,15 +273,18 @@ private:
         return true;
     }
     bool decode_mov_89(const RegisterFile &registers,
-                                const std::vector<std::uint8_t> &bytes,
-                                std::size_t &offset, std::string &text)
+                       const std::vector<std::uint8_t> &bytes,
+                       std::size_t &offset, std::string &text, bool rex_w = false)
     {
-        if (bytes.size() - offset < 2)
+        const std::size_t prefix_size = rex_w ? 1 : 0;
+        const std::size_t instruction_size = prefix_size + 2;
+
+        if (bytes.size() - offset < instruction_size)
         {
             return false;
         }
 
-        const auto modrm = bytes[offset + 1];
+        const auto modrm = bytes[offset + prefix_size + 1];
         if ((modrm & 0xC0) != 0xC0)
         {
             return false;
@@ -288,7 +298,7 @@ private:
         {
             return false;
         }
-        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+        const std::size_t register_width = rex_w ? 64 : (selected_mode == X86Mode::Bits16 ? 16 : 32);
 
         const auto *source = file->getRegisterByCode(source_code, register_width);
         const auto *destination = file->getRegisterByCode(destination_code, register_width);
@@ -298,7 +308,7 @@ private:
         }
 
         text = "mov " + destination->getName() + ", " + source->getName();
-        offset += 2;
+        offset += instruction_size;
         return true;
     }
     bool decode_near_jump(const std::vector<std::uint8_t> &bytes,
@@ -523,14 +533,15 @@ private:
         return true;
     }
     bool encode_mov_89(const RegisterFile &registers,
-                                const std::vector<Operand> &operands,
-                                std::vector<std::uint8_t> &bytes)
+                       const std::vector<Operand> &operands,
+                       std::vector<std::uint8_t> &bytes)
     {
         if (operands.size() != 2)
         {
             return false;
         }
-        const std::size_t register_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+
+        const std::size_t default_width = selected_mode == X86Mode::Bits16 ? 16 : 32;
         const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
         const auto *source = std::get_if<RegisterOperand>(&operands[1]);
         if (!destination || !source)
@@ -544,13 +555,25 @@ private:
             registers.getRegisterByName(source->name));
 
         if (!destination_reg || !source_reg ||
-            destination_reg->getWidth() != register_width || source_reg->getWidth() != register_width ||
             destination_reg->group_code() > 7 || source_reg->group_code() > 7)
         {
             return false;
         }
+
+        const bool rex_w = selected_mode == X86Mode::Bits64 &&
+                           destination_reg->getWidth() == 64;
+        const std::size_t register_width = rex_w ? 64 : default_width;
+        if (destination_reg->getWidth() != register_width || source_reg->getWidth() != register_width)
+        {
+            return false;
+        }
+
         // 89 /r uses ModR/M with mod=11 (register), reg=source, and r/m=destination.
         const auto modrm = static_cast<std::uint8_t>(0xC0 | (source_reg->group_code() << 3) | destination_reg->group_code());
+        if (rex_w)
+        {
+            bytes.push_back(0x48);
+        }
         bytes.insert(bytes.end(), {0x89, modrm});
 
         return true;

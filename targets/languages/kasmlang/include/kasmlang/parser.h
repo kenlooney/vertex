@@ -12,14 +12,22 @@
 #include <utility>
 #include <vector>
 #include <memory>
+#include <optional>
 
 struct ExpressionPosition {
     std::uint64_t current_offset;
     std::uint64_t section_start;
 };
 
-bool parse_expression(const std::vector<Token>& tokens, Expression& expression, std::string& error);
-bool evaluate(const Expression& tree, std::size_t index, std::uint64_t& value, std::string& error, const ExpressionPosition* position = nullptr);
+bool parse_expression(const std::vector<Token>& tokens, Expression& expression, std::string& error, std::optional<Span>* error_span = nullptr);
+bool evaluate(
+    const Expression& tree, 
+    std::size_t index, 
+    std::uint64_t& value, 
+    std::string& error, 
+    const ExpressionPosition* position = nullptr,
+    std::optional<Span>* error_span = nullptr
+);
 class KasmParser : public Parser {
 public:
     explicit KasmParser(std::vector<Token> tokens)
@@ -37,11 +45,14 @@ public:
     const Expression& expression() const { return expression_; }
     bool parse_statement(std::unique_ptr<Statement>& statement, std::string& error);
     bool parse_statements(std::vector<std::unique_ptr<Statement>>& statements, std::string& error);
-
+    std::optional<Span> error_span() const { return error_span_; }
 private:
     std::size_t add_node(Node node);
 
     Expression owned_expression_;
     Expression& expression_;
     const ExpressionPosition* position_ = nullptr;
+    std::optional<Span> error_span_;
+    std::optional<Span> current_error_span() const;
+
 };

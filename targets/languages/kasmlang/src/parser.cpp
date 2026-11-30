@@ -12,11 +12,26 @@ std::size_t KasmParser::add_node(Node node)
     expression_.nodes.push_back(std::move(node));
     return index;
 }
+std::optional<Span> KasmParser::current_error_span() const
+{
+    if (!at_end())
+    {
+        return peek().span;
+    }
 
+    if (!get_tokens().empty())
+    {
+        const std::size_t end = get_tokens().back().span.end;
+        return Span{end, end};
+    }
+
+    return std::nullopt;
+}
 bool KasmParser::number(std::size_t &node, std::string &error)
 {
     if (at_end() || peek().kind != "integer")
     {
+        error_span_ = current_error_span();
         error = "Expected an integer";
         return false;
     }
@@ -25,20 +40,23 @@ bool KasmParser::number(std::size_t &node, std::string &error)
     std::uint64_t value = 0;
     if (!parse_integer(token.text, value))
     {
+        error_span_ = current_error_span();
         error = "Invalid integer: " + token.text;
         return false;
     }
 
     advance();
-    node = add_node(Node{"number", value});
+    node = add_node(Node{"number", value, Node::no_child, Node::no_child, token.span});
     return true;
 }
 
 bool KasmParser::primary(std::size_t &node, std::string &error)
 {
+
     if (!at_end() && peek().kind == "punctuation" && peek().text == "(")
     {
-        advance();
+        const Token opening = advance();
+        // advance(); // Already advanced when capturing 'opening' token
 
         if (!sum(node, error))
         {
@@ -46,17 +64,25 @@ bool KasmParser::primary(std::size_t &node, std::string &error)
         }
         if (at_end() || peek().kind != "punctuation" || peek().text != ")")
         {
+            error_span_ = current_error_span();
             error = "Expected ')'";
             return false;
         }
 
-        advance();
+        const Token closing = advance();
+        expression_.nodes[node].span = Span{opening.span.begin, closing.span.end};
         return true;
     }
     // TODO: Switch these over to the more meaningful word-like tokens rather than punctuation
     if (!at_end() && (peek().kind == "dollar" || peek().kind == "dollardollar"))
     {
-        node = add_node(Node{advance().kind});
+        const Token token = advance();
+        node = add_node(Node{
+            token.kind,
+            0,
+            Node::no_child,
+            Node::no_child,
+            token.span});
         return true;
     }
     return number(node, error);
@@ -78,8 +104,10 @@ bool KasmParser::sum(std::size_t &node, std::string &error)
         {
             return false;
         }
-
-        node = add_node(Node{op, 0, node, right});
+        const Span span{
+            expression_.nodes[node].span.begin,
+            expression_.nodes[right].span.end};
+        node = add_node(Node{op, 0, node, right, span});
     }
     return true;
 }
@@ -101,13 +129,17 @@ bool KasmParser::product(std::size_t &node, std::string &error)
             return false;
         }
 
-        node = add_node(Node{op, 0, node, right});
+        const Span span{
+            expression_.nodes[node].span.begin,
+            expression_.nodes[right].span.end};
+        node = add_node(Node{op, 0, node, right, span});
     }
     return true;
 }
 
 bool KasmParser::run(std::string &error)
 {
+    error_span_.reset();
     expression_.nodes.clear();
     expression_.root = Node::no_child;
 
@@ -118,6 +150,7 @@ bool KasmParser::run(std::string &error)
     }
     if (!at_end())
     {
+        error_span_ = current_error_span();
         error = "Unexpected token: " + peek().text;
         return false;
     }
@@ -126,12 +159,20 @@ bool KasmParser::run(std::string &error)
     return true;
 }
 
-bool parse_expression(const std::vector<Token> &tokens, Expression &expression, std::string &error)
+bool parse_expression(const std::vector<Token> &tokens, Expression &expression, std::string &error, std::optional<Span> *error_span)
 {
+    if (error_span)
+    {
+        error_span->reset();
+    }
     Expression parsed;
     KasmParser parser(tokens, parsed);
     if (!parser.run(error))
     {
+        if (error_span)
+        {
+            *error_span = parser.error_span();
+        }
         return false;
     }
 
@@ -139,8 +180,19 @@ bool parse_expression(const std::vector<Token> &tokens, Expression &expression, 
     return true;
 }
 
-bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, std::string &error, const ExpressionPosition *position)
+bool evaluate(
+    const Expression &tree,
+    std::size_t index,
+    std::uint64_t &value,
+    std::string &error,
+    const ExpressionPosition *position,
+    std::optional<Span> *error_span)
 {
+    if (error_span)
+    {
+        error_span->reset();
+    }
+
     if (index >= tree.nodes.size())
     {
         error = "Invalid expression node index";
@@ -176,11 +228,11 @@ bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, s
 
     std::uint64_t left = 0;
     std::uint64_t right = 0;
-    if (!evaluate(tree, node.left, left, error, position))
+    if (!evaluate(tree, node.left, left, error, position, error_span))
     {
         return false;
     }
-    if (!evaluate(tree, node.right, right, error, position))
+    if (!evaluate(tree, node.right, right, error, position, error_span))
     {
         return false;
     }
@@ -188,6 +240,10 @@ bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, s
     {
         if (left > std::numeric_limits<std::uint64_t>::max() - right)
         {
+            if (error_span)
+{
+    *error_span = node.span;
+}
             error = "Integer overflow in expression";
             return false;
         }
@@ -197,6 +253,10 @@ bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, s
     {
         if (left < right)
         {
+            if (error_span)
+            {
+                *error_span = node.span;
+            }
             error = "Integer underflow in expression";
             return false;
         }
@@ -206,6 +266,10 @@ bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, s
     {
         if (right != 0 && left > std::numeric_limits<std::uint64_t>::max() / right)
         {
+            if (error_span)
+            {
+                *error_span = node.span;
+            }
             error = "Integer overflow in expression";
             return false;
         }
@@ -215,6 +279,10 @@ bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, s
     {
         if (right == 0)
         {
+            if (error_span)
+            {
+                *error_span = node.span;
+            }
             error = "Division by zero in expression";
             return false;
         }
@@ -224,6 +292,10 @@ bool evaluate(const Expression &tree, std::size_t index, std::uint64_t &value, s
     {
         if (right == 0)
         {
+            if (error_span)
+            {
+                *error_span = node.span;
+            }
             error = "Modulo by zero in expression";
             return false;
         }

@@ -9,6 +9,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,46 @@ int main() {
             ++failures;
         }
     }
+
+    struct DiagnosticCase {
+        const char* source;
+        const char* expected;
+    };
+    const DiagnosticCase diagnostic_cases[] = {
+        {
+            "db 1\nrepeat 1 + ) db 0\n",
+            "Error:output-test.asm:2:12: Expected an integer\n"
+            "repeat 1 + ) db 0\n"
+            "           ^\n",
+        },
+        {
+            "db 1\nrepeat 1 / 0 db 0\n",
+            "Error:output-test.asm:2:8: Division by zero in expression\n"
+            "repeat 1 / 0 db 0\n"
+            "       ^^^^^\n",
+        },
+        {
+            "db 1\nrepeat 1 + db 0\n",
+            "Error:output-test.asm:2:11: Expected an integer\n"
+            "repeat 1 + db 0\n"
+            "          ^\n",
+        },
+    };
+    for(const auto& test : diagnostic_cases) {
+        std::ostringstream captured;
+        auto* previous_buffer = std::cerr.rdbuf(captured.rdbuf());
+        const auto result = assemble(test.source, path);
+        std::cerr.rdbuf(previous_buffer);
+
+        std::cout << captured.str();
+        if(!result || result->succeeded() || captured.str() != test.expected ||
+            !matches_file(expected)) {
+            std::cerr << "Diagnostic did not match the expected source and caret, "
+                         "or invalid assembly modified output\n";
+            ++failures;
+        }
+    }
+
     const auto conflicting_result = assemble("format raw\n" + data, path, "testformat");
     if(!conflicting_result || conflicting_result->succeeded() || !matches_file(expected)) {
         std::cerr << "Conflicting format modified output or succeeded\n";

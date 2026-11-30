@@ -6,7 +6,8 @@ Vertex is an experimental framework with interchangeable CPU, language, and
 grammar components. Its assembler, **osasm**, translates KASM (Ken's Assembly
 Language) to raw binary using a runtime-loaded CPU plugin. The x86 plugin can
 encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
-supports immediate far jumps in 16-bit mode.
+supports immediate far jumps in 16-bit mode and software interrupts in all
+three modes.
 
 ## What exists today
 
@@ -84,6 +85,19 @@ KASM passes register names, evaluated immediates, resolved displacements, or
 far addresses to the CPU encoder. The x86 encoder looks up the instruction
 form in its table and calls a helper that writes the bytes.
 
+### x86 software interrupts
+
+`int` takes one immediate expression in the range `0`–`255` in `code16`,
+`code32`, and `code64`. The encoder emits `CD` followed by the interrupt
+number; for example, `int 0x80` emits `CD 80`. The decoder reads both bytes
+and renders the interrupt number in decimal, such as `int 128`. An incomplete
+`CD` instruction is rejected without advancing the decoder.
+
+This is the two-byte `INT imm8` form, including for `int 3` (`CD 03`); the
+separate one-byte `INT3` opcode is not implemented. What happens when the
+instruction executes depends on the target environment and its interrupt
+handlers.
+
 `OsasmAssembler::assemble` writes the collected bytes to the specified output file
 in binary mode, replacing any existing contents. Validation and collection finish
 before the file is opened. File open, write, or close failures are reported as
@@ -157,14 +171,24 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_include_test$'
 
 Labels, instructions, and directives retain their original filenames through
 include expansion. Each label symbol records its output byte offset, defining
-filename, and source span. Jump fixups use the output offset. Diagnostics use
-the span to find the line and column in the defining file. The
-`osasm_include_filename_test` prints and verifies the filename attached to an
-included directive.
+filename, and source span. The `osasm_include_filename_test` prints and verifies
+the filename attached to an included directive.
 
-An out-of-range `db` operand reports its original file, line, and column.
-For example, `db 256` on line 2 of `location.inc` points to
-`location.inc:2:4`, the start of `256`.
+Tokens and expression nodes carry zero-based, half-open source spans. For
+errors with a source location, OSASM reports a one-based line and column,
+prints the source line, and marks the span with carets. A missing token uses a
+zero-width span and still gets one caret. For example, an invalid `repeat`
+count can produce:
+
+```text
+Error:output-test.asm:2:8: Division by zero in expression
+repeat 1 / 0 db 0
+       ^^^^^
+```
+
+Expression parsing and evaluation errors in `repeat` counts carry their
+locations through the grammar. An out-of-range `db` operand also reports its
+original file and marks the operand, including in an included file.
 
 A duplicate-label diagnostic points to the second definition and names the
 first definition's location. Either definition can come from an included
@@ -173,10 +197,12 @@ can produce:
 
 ```text
 Error:main.asm:2:5: Duplicate label: target (first defined at labels.inc:2:3)
+    target:
+    ^^^^^^^
 ```
 
-To resume chapter 38, carry those locations through parser errors and
-deferred jump fixup errors.
+Not all errors carry a source location yet. Statement parsing, instruction
+errors, and deferred jump fixup errors still need location propagation.
 
 ### CSV debug maps
 
@@ -394,10 +420,16 @@ implement or validate a real output-file format.
 
 The `osasm_output_test` verifies exact raw file contents, default and explicit
 raw selection, output truncation, unsupported/conflicting formats, invalid input,
-and output-open failures. Error diagnostics from these deliberate failure cases
-are expected in a passing test run. The test creates its output in a temporary
-directory and removes that directory during cleanup; it does not leave a binary
-file to inspect.
+and output-open failures. It also checks diagnostic source lines and carets for
+invalid `repeat` expressions, including a missing operand. Error diagnostics
+from these deliberate failure cases are expected in a passing test run. The
+test creates its output in a temporary directory and removes that directory
+during cleanup; it does not leave a binary file to inspect. To see the
+diagnostics, run:
+
+```powershell
+ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_output_test$'
+```
 
 The `osasm_x86_encoding_test` checks the short and near jump encodings at both
 displacement limits, among other x86 instruction and failure cases. The
@@ -408,6 +440,8 @@ in all three modes and prints the emitted bytes. It checks forward and backward
 fixups, near-jump round trips and signed limits, truncated input, and the
 immediate far-jump restriction. It also round-trips all eight `B8`–`BF`
 `mov` opcodes in each mode and checks the offset of a following instruction.
+Interrupt tests cover assembly and round trips for `0`, `128`, and `255`,
+invalid operands, and truncated input in each mode.
 
 ```powershell
 cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
@@ -448,7 +482,8 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
 `mov`), `B8`–`BF` (wider register-immediate `mov`), and `89` (register-to-register
-`mov`). The `48` prefix selects the 64-bit forms of `B8`–`BF` and `89`.
+`mov`). It also recognizes `CD` followed by an interrupt number. The `48`
+prefix selects the 64-bit forms of `B8`–`BF` and `89`.
 Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
 `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
 Relative jumps print a signed displacement. Far jumps print `segment:offset` in
@@ -584,3 +619,11 @@ targets/
 tests/          CTest-based tests
 examples/       Sample assembly input
 ```
+# Temporary Tutorial Progress
+This section will be removed after AI agents have reviewed and verified the work has succeeded.
+## Working on
+- http://127.0.0.1:3000/chapter_54.html#54-encode-and-decode-a-software-interrupt
+
+## Completed but not reviewed
+- http://127.0.0.1:3000/chapter_53.html#53-point-diagnostics-at-the-source-span
+

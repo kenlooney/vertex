@@ -283,9 +283,15 @@ private:
                     Expression expression;
                     std::uint64_t repeat_count = 0;
                     const ExpressionPosition position{bytes.size(), 0};
-                    if (!parse_expression(count_tokens, expression, error) ||
-                        !evaluate(expression, expression.root, repeat_count, error, &position))
+                    std::optional<Span> error_span;
+
+                    if (!parse_expression(count_tokens, expression, error, &error_span) ||
+                        !evaluate(expression, expression.root, repeat_count, error, &position, &error_span))
                     {
+                        if (error_span)
+                        {
+                            set_error_location(directive->filename(), *error_span);
+                        }
                         return false;
                     }
                     if (data_directive == "db")

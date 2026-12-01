@@ -89,8 +89,16 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "Symbol addresses: start=0, done=8\n";
     } else if (argc == 5) {
-        const auto& mode = test_case;
-        if (mode == "code16") {
+        std::string mode = test_case;
+        if (test_case == "segment16") {
+            mode = "code16";
+            expected_bytes = {0x8E, 0xD8, 0x8C, 0xC8, 0x8E, 0xD3, 0x8E, 0xC2};
+            expected = {{"mov ds, ax", 2}, {"mov ax, cs", 4}, {"mov ss, bx", 6}, {"mov es, dx", 8}};
+        } else if (test_case == "segment32") {
+            mode = "code32";
+            expected_bytes = {0x8E, 0xD8, 0x66, 0x8C, 0xC8, 0x8E, 0xD3, 0x8E, 0xC2};
+            expected = {{"mov ds, ax", 2}, {"mov ax, cs", 5}, {"mov ss, bx", 7}, {"mov es, dx", 9}};
+        } else if (mode == "code16") {
             expected_bytes = {0x8B, 0x07, 0x8B, 0x46, 0x00};
             expected = {{"mov ax, [bx]", 2}, {"mov ax, [bp]", 5}};
         } else if (mode == "code32") {
@@ -105,7 +113,7 @@ int main(int argc, char* argv[]) {
             expected_bytes = {0x48, 0x8B, 0x03, 0x48, 0x8B, 0x04, 0x8B, 0x8B, 0x04, 0x24};
             expected = {{"mov rax, [rbx]", 3}, {"mov rax, [rbx+rcx*4]", 7}, {"mov eax, [rsp]", 10}};
         } else {
-            std::cerr << "Unknown memory test mode: " << mode << '\n';
+            std::cerr << "Unknown x86 decode test case: " << test_case << '\n';
             return 1;
         }
         if (!cpu->configure(mode)) {

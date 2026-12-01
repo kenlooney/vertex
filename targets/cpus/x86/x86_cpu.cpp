@@ -36,6 +36,16 @@ public:
 private:
     std::size_t group_code_;
 };
+
+class X86SegmentRegister : public Register
+{
+public:
+    X86SegmentRegister(const std::string &name, std::size_t group_code) : Register(name, 16), group_code_(group_code) {}
+    std::size_t group_code() const { return group_code_; }
+
+private:
+    std::size_t group_code_;
+};
 class X86RegisterFile : public RegisterFile
 {
 public:
@@ -88,6 +98,14 @@ public:
         addRegister(std::make_unique<X86Register>("di", 16, 7));
         addRegister(std::make_unique<X86Register>("edi", 32, 7));
         addRegister(std::make_unique<X86Register>("rdi", 64, 7));
+
+        // Segment registers
+        addRegister(std::make_unique<X86SegmentRegister>("es", 0));
+        addRegister(std::make_unique<X86SegmentRegister>("cs", 1));
+        addRegister(std::make_unique<X86SegmentRegister>("ss", 2));
+        addRegister(std::make_unique<X86SegmentRegister>("ds", 3));
+        addRegister(std::make_unique<X86SegmentRegister>("fs", 4));
+        addRegister(std::make_unique<X86SegmentRegister>("gs", 5));
     }
     const X86Register *getRegisterByCode(std::size_t code, std::size_t width) const
     {
@@ -97,6 +115,19 @@ public:
             if (reg && reg->group_code() == code && reg->getWidth() == width)
             {
                 return reg;
+            }
+        }
+        return nullptr;
+    }
+    const X86SegmentRegister *getSegmentRegisterByCode(std::size_t code) const
+    {
+        for (const auto *candidate : getRegisters())
+        {
+            const auto *segment =
+                dynamic_cast<const X86SegmentRegister *>(candidate);
+            if (segment && segment->group_code() == code)
+            {
+                return segment;
             }
         }
         return nullptr;
@@ -215,6 +246,11 @@ public:
                 return decode_mov_memory_wide(registers, bytes, offset, text);
             return decode_mov_memory(registers, bytes, offset, text);
 
+        case 0x66: // Operand-size override prefix
+        case 0x8C: // MOV r/m16, Sreg opcode
+        case 0x8E: // MOV Sreg, r/m16 opcode
+            return decode_mov_segment(registers, bytes, offset, text);
+
         default:
             return false;
         }
@@ -230,6 +266,7 @@ public:
 
 private:
     X86Mode selected_mode = X86Mode::Bits16;
+
     bool decode_interrupt(const RegisterFile &registers,
                           const std::vector<std::uint8_t> &bytes,
                           std::size_t &offset, std::string &text)
@@ -335,6 +372,49 @@ private:
 
         text = "mov " + destination->getName() + ", " + source->getName();
         offset += instruction_size;
+        return true;
+    }
+    bool decode_mov_segment(const RegisterFile &registers,
+                            const std::vector<std::uint8_t> &bytes,
+                            std::size_t &offset, std::string &text)
+    {
+        const bool prefixed = bytes[offset] == 0x66;
+        const std::size_t prefix_size = prefixed ? 1 : 0;
+        if (selected_mode == X86Mode::Bits64 ||
+            bytes.size() - offset < prefix_size + 2)
+        {
+            return false;
+        }
+
+        const auto opcode = bytes[offset + prefix_size];
+        const bool load_segment = opcode == 0x8E;
+        if (load_segment ? prefixed
+                         : opcode != 0x8C || prefixed != (selected_mode == X86Mode::Bits32))
+        {
+            return false;
+        }
+
+        const auto modrm = bytes[offset + prefix_size + 1];
+        const auto segment_code = (modrm >> 3) & 7;
+        const auto general_code = modrm & 7;
+        if ((modrm >> 6) != 3 || segment_code > 3 ||
+            (load_segment && segment_code == 1))
+        {
+            return false;
+        }
+
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        const auto *segment = file ? file->getSegmentRegisterByCode(segment_code) : nullptr;
+        const auto *general = file ? file->getRegisterByCode(general_code, 16) : nullptr;
+        if (!segment || !general)
+        {
+            return false;
+        }
+
+        text = load_segment
+                   ? "mov " + segment->getName() + ", " + general->getName()
+                   : "mov " + general->getName() + ", " + segment->getName();
+        offset += prefix_size + 2;
         return true;
     }
     bool decode_near_jump(const std::vector<std::uint8_t> &bytes,
@@ -675,6 +755,7 @@ private:
         return encode_mov_reg8_imm8(registers, operands, bytes) ||
                encode_mov_b8(registers, operands, bytes) ||
                encode_mov_89(registers, operands, bytes) ||
+               encode_mov_segment(registers, operands, bytes) ||
                encode_mov_memory(registers, operands, bytes);
     }
     bool encode_mov_b8(const RegisterFile &registers,
@@ -798,6 +879,52 @@ private:
         // 80 /0 uses ModR/M with mod=11 (register), reg=000, and r/m=register code.
         const auto modrm = static_cast<std::uint8_t>(0xC0 | form->register_code);
         bytes.insert(bytes.end(), {0x80, modrm, form->value});
+        return true;
+    }
+    bool encode_mov_segment(const RegisterFile &registers,
+                            const std::vector<Operand> &operands,
+                            std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode == X86Mode::Bits64 || operands.size() != 2)
+        {
+            return false;
+        }
+
+        const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *source = std::get_if<RegisterOperand>(&operands[1]);
+        if (!destination || !source)
+        {
+            return false;
+        }
+
+        const auto *destination_reg = registers.getRegisterByName(destination->name);
+        const auto *source_reg = registers.getRegisterByName(source->name);
+
+        const auto *segment = dynamic_cast<const X86SegmentRegister *>(destination_reg);
+        const bool load_segment = segment != nullptr;
+        if (!load_segment)
+        {
+            segment = dynamic_cast<const X86SegmentRegister *>(source_reg);
+        }
+
+        const auto *general = dynamic_cast<const X86Register *>(
+            load_segment ? source_reg : destination_reg);
+        if (!segment || !general || general->getWidth() != 16 ||
+            segment->group_code() > 3 ||
+            (load_segment && segment->group_code() == 1))
+        {
+            return false;
+        }
+
+        const auto modrm = static_cast<std::uint8_t>(
+            0xC0 | (segment->group_code() << 3) | general->group_code());
+        const std::uint8_t opcode = load_segment ? 0x8E : 0x8C;
+
+        if (!load_segment && selected_mode == X86Mode::Bits32)
+        {
+            bytes.push_back(0x66);
+        }
+        bytes.insert(bytes.end(), {opcode, modrm});
         return true;
     }
 

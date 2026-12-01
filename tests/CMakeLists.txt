@@ -73,6 +73,12 @@ foreach(bits IN ITEMS 16 32 64)
     "${CMAKE_CURRENT_BINARY_DIR}/memory_${bits}_$<CONFIG>.bin" "code${bits}")
 endforeach()
 
+foreach(bits IN ITEMS 16 32)
+  add_test(NAME osasm_segment_registers_${bits}_test COMMAND osasm_x86_decode_test
+    "${EXAMPLES_DIR}/segment_registers_${bits}.asm" "$<TARGET_FILE:x86_cpu>"
+    "${CMAKE_CURRENT_BINARY_DIR}/segment_registers_${bits}_$<CONFIG>.bin" "segment${bits}")
+endforeach()
+
 add_test(NAME osasm_memory_errors_test COMMAND ${CMAKE_COMMAND}
   "-DOSASM=$<TARGET_FILE:osasm>"
   "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"

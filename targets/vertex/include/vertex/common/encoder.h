@@ -25,6 +25,10 @@ struct RegisterOperand {
     std::string name;
 };
 
+struct MemoryOperand {
+    std::string base;
+};
+
 struct ImmediateOperand {
     std::uint64_t value;
 };
@@ -38,7 +42,7 @@ struct FarOperand {
     std::uint16_t offset;
 };
 
-using Operand = std::variant<RegisterOperand, ImmediateOperand, RelativeOperand, FarOperand>;
+using Operand = std::variant<RegisterOperand, ImmediateOperand, RelativeOperand, FarOperand, MemoryOperand>;
 
 class Encoder {
 public:

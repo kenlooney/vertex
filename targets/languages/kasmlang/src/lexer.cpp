@@ -291,6 +291,20 @@ std::vector<Token> KasmLexer::tokenize()
             continue;
         }
 
+        // Opening bracket and Closing bracket
+        if(ch == '[')
+        {
+            ++cursor;
+            add_token("opening_bracket", text.substr(begin, 1), Span::set(begin, cursor));
+            continue;
+        }
+        if(ch == ']')
+        {
+            ++cursor;
+            add_token("closing_bracket", text.substr(begin, 1), Span::set(begin, cursor));
+            continue;
+        }
+
         ++cursor;
         add_token("punctuation", text.substr(begin, 1), Span::set(begin, cursor));
     }

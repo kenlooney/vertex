@@ -484,7 +484,42 @@ private:
         const auto base_code = modrm & 7;
 
         std::size_t instruction_size = prefix_size + 2;
+        if ((selected_mode == X86Mode::Bits32 ||
+             (selected_mode == X86Mode::Bits64 && rex_w)) &&
+            mod == 0 && base_code == 4 &&
+            bytes.size() - offset >= prefix_size + 3 &&
+            bytes[offset + prefix_size + 2] != 0x24)
+        {
+            const std::size_t register_width = rex_w ? 64 : 32;
+            const auto sib = bytes[offset + prefix_size + 2];
+            const auto scale = 1u << (sib >> 6);
+            const auto index_code = (sib >> 3) & 7;
+            const auto sib_base_code = sib & 7;
 
+            if (index_code == 4 || sib_base_code == 5)
+            {
+                return false;
+            }
+
+            const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+            if (!file)
+            {
+                return false;
+            }
+
+            const auto *destination = file->getRegisterByCode(destination_code, register_width);
+            const auto *base = file->getRegisterByCode(sib_base_code, register_width);
+            const auto *index = file->getRegisterByCode(index_code, register_width);
+            if (!destination || !base || !index)
+            {
+                return false;
+            }
+
+            text = "mov " + destination->getName() + ", [" + base->getName() +
+                   "+" + index->getName() + "*" + std::to_string(scale) + "]";
+            offset += prefix_size + 3;
+            return true;
+        }
         if (mod == 0 && base_code == 4 &&
             bytes.size() - offset >= prefix_size + 3 &&
             bytes[offset + prefix_size + 2] == 0x24)
@@ -786,6 +821,10 @@ private:
         {
             return false;
         }
+        if (!memory->index && memory->scale != 1)
+        {
+            return false;
+        }
 
         const auto *reg = dynamic_cast<const X86Register *>(
             registers.getRegisterByName(destination->name));
@@ -801,6 +840,59 @@ private:
         if (reg->getWidth() != width && !rex_w)
         {
             return false;
+        }
+
+        if (memory->index)
+        {
+            if (selected_mode != X86Mode::Bits32 &&
+                !(selected_mode == X86Mode::Bits64 && rex_w))
+            {
+                return false;
+            }
+            const std::size_t address_width =
+                selected_mode == X86Mode::Bits64 ? 64 : 32;
+            const auto *base = dynamic_cast<const X86Register *>(
+                registers.getRegisterByName(memory->base));
+            const auto *index = dynamic_cast<const X86Register *>(
+                registers.getRegisterByName(*memory->index));
+
+            if (!base || base->getWidth() != address_width || base->group_code() > 7 ||
+                base->group_code() == 5 ||
+                !index || index->getWidth() != address_width || index->group_code() > 7 ||
+                index->group_code() == 4)
+            {
+                return false;
+            }
+
+            std::uint8_t scale_bits;
+            switch (memory->scale)
+            {
+            case 1:
+                scale_bits = 0;
+                break;
+            case 2:
+                scale_bits = 1;
+                break;
+            case 4:
+                scale_bits = 2;
+                break;
+            case 8:
+                scale_bits = 3;
+                break;
+            default:
+                return false;
+            }
+
+            const auto modrm = static_cast<std::uint8_t>((reg->group_code() << 3) | 4);
+            const auto sib = static_cast<std::uint8_t>(
+                (scale_bits << 6) | (index->group_code() << 3) | base->group_code());
+
+            if (rex_w)
+            {
+                bytes.push_back(0x48);
+            }
+            bytes.insert(bytes.end(), {0x8B, modrm, sib});
+            return true;
         }
 
         std::uint8_t base_code;

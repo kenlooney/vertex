@@ -32,6 +32,7 @@ struct MemoryOperand
     std::string base;
     std::optional<std::string> index;
     std::uint32_t scale = 1;
+    std::int64_t displacement = 0;
 };
 
 struct ImmediateOperand

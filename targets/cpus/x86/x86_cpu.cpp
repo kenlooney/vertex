@@ -484,6 +484,8 @@ private:
         const auto base_code = modrm & 7;
 
         std::size_t instruction_size = prefix_size + 2;
+        std::int64_t displacement = 0;
+
         if ((selected_mode == X86Mode::Bits32 ||
              (selected_mode == X86Mode::Bits64 && rex_w)) &&
             mod == 0 && base_code == 4 &&
@@ -520,9 +522,40 @@ private:
             offset += prefix_size + 3;
             return true;
         }
-        if (mod == 0 && base_code == 4 &&
-            bytes.size() - offset >= prefix_size + 3 &&
-            bytes[offset + prefix_size + 2] == 0x24)
+        if (selected_mode == X86Mode::Bits32 && (mod == 1 || mod == 2))
+        {
+            // ESP has a SIB byte before the displacement.
+            if (base_code == 4)
+            {
+                if (bytes.size() - offset <= instruction_size ||
+                    bytes[offset + instruction_size] != 0x24)
+                {
+                    return false;
+                }
+                ++instruction_size;
+            }
+
+            const std::size_t width = mod == 1 ? 1 : 4;
+            if (bytes.size() - offset < instruction_size + width)
+            {
+                return false;
+            }
+
+            std::int64_t raw = 0;
+            for (std::size_t i = 0; i < width; ++i)
+            {
+                raw |= static_cast<std::int64_t>(bytes[offset + instruction_size + i])
+                       << (8 * i);
+            }
+
+            const auto sign_bit = std::int64_t{1} << (width * 8 - 1);
+            const auto range = std::int64_t{1} << (width * 8);
+            displacement = raw < sign_bit ? raw : raw - range;
+            instruction_size += width;
+        }
+        else if (mod == 0 && base_code == 4 &&
+                 bytes.size() - offset >= prefix_size + 3 &&
+                 bytes[offset + prefix_size + 2] == 0x24)
         {
             instruction_size = prefix_size + 3;
         }
@@ -552,7 +585,16 @@ private:
             return false;
         }
 
-        text = "mov " + destination->getName() + ", [" + base->getName() + "]";
+        text = "mov " + destination->getName() + ", [" + base->getName();
+        if (displacement > 0)
+        {
+            text += "+";
+        }
+        if (displacement != 0)
+        {
+            text += std::to_string(displacement);
+        }
+        text += "]";
         offset += instruction_size;
         return true;
     }
@@ -821,6 +863,16 @@ private:
         {
             return false;
         }
+        const auto displacement = memory->displacement;
+        constexpr std::int64_t min_displacement = -2147483648LL;
+        constexpr std::int64_t max_displacement = 2147483647LL;
+
+        if (displacement != 0 &&
+            (selected_mode != X86Mode::Bits32 || memory->index ||
+             displacement < min_displacement || displacement > max_displacement))
+        {
+            return false;
+        }
         if (!memory->index && memory->scale != 1)
         {
             return false;
@@ -925,9 +977,13 @@ private:
             }
 
             base_code = static_cast<std::uint8_t>(base->group_code());
-            if (base_code == 5)
+            if (displacement < -128 || displacement > 127)
             {
-                mod = 0x40;
+                mod = 0x80; // Four displacement bytes
+            }
+            else if (base_code == 5 || displacement != 0)
+            {
+                mod = 0x40; // One displacement byte
             }
         }
 
@@ -945,7 +1001,15 @@ private:
         }
         if (mod == 0x40)
         {
-            bytes.push_back(0); // Zero displacement
+            bytes.push_back(static_cast<std::uint8_t>(displacement));
+        }
+        else if (mod == 0x80)
+        {
+            const auto bits = static_cast<std::uint32_t>(displacement);
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                bytes.push_back(static_cast<std::uint8_t>(bits >> (i * 8)));
+            }
         }
         return true;
     }

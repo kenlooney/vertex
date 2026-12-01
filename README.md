@@ -143,8 +143,8 @@ operands, so the examples below are not currently accepted as source code.
 For example, with a CPU configured for `code16`, pass
 `{RegisterOperand{"ax"}, MemoryOperand{"bx"}}` to its encoder with the
 mnemonic `mov` to emit `8B 07`. The ModR/M `reg` field selects the
-destination. The special bases `bp`, `ebp`, and `rbp` require a zero
-displacement byte; `esp` and `rsp` require the SIB byte `24`. In `code64`,
+destination. Base-only `[bp]`, `[ebp]`, and `[rbp]` use a zero displacement
+byte. Base-only `esp` and `rsp` addressing uses the SIB byte `24`. In `code64`,
 REX.W (`48`) selects a 64-bit destination; an unprefixed load selects a
 32-bit destination but still uses a 64-bit base.
 
@@ -159,10 +159,17 @@ are not supported. In `code64`, indexed loads currently require a 64-bit
 destination and REX.W; indexed loads into 32-bit destinations are not
 implemented.
 
-Nonzero displacements, address-size overrides, memory stores, and extended
-registers `r8`–`r15` are not implemented by this codec. A rejected encode
-leaves the output unchanged, and an unsupported or truncated decode leaves
-its offset and text unchanged.
+In `code32`, an unindexed memory load can include a signed displacement.
+For example, pass `{RegisterOperand{"eax"}, MemoryOperand{"ebp", {}, 1, 4660}}`
+to encode `mov eax, [ebp+4660]` as `8B 85 34 12 00 00`. A nonzero
+displacement from `-128` through `127` uses one byte. Other values in the
+signed 32-bit range use four bytes in little-endian order. The `esp` SIB
+byte comes before the displacement.
+
+Nonzero displacements for indexed loads or other CPU modes, address-size
+overrides, memory stores, and extended registers `r8`–`r15` remain outside
+the supported forms. A rejected encode leaves the output unchanged, and an
+unsupported or truncated decode leaves its offset and text unchanged.
 
 ### Repeating data and padding
 
@@ -667,4 +674,4 @@ examples/       Sample assembly input
 ```
 ## Tutorial Placement
 This is the chapter I am currently on
-http://127.0.0.1:3000/chapter_61.html#61-encode-and-decode-a-32-bit-base-with-displacement
+http://127.0.0.1:3000/chapter_62.html#62-encode-and-decode-a-64-bit-base-with-displacement

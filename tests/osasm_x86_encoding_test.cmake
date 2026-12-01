@@ -72,3 +72,20 @@ foreach(invalid IN ITEMS "hlt 0" "mov al, bl" "mov eax, 42" "add al, 256" "add a
     message(FATAL_ERROR "Rejected '${invalid}' changed the existing output: ${actual}")
   endif()
 endforeach()
+
+set(conditional_output "${WORK_DIR}/invalid-conditional.bin")
+file(REMOVE "${conditional_output}")
+function(check_conditional_error source_content expected_error)
+  file(WRITE "${invalid_source}" "${source_content}")
+  execute_process(COMMAND "${OSASM}" -i "${invalid_source}" -o "${conditional_output}" "${X86_PLUGIN}"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+  string(FIND "${error}" "${expected_error}" diagnostic)
+  if(NOT "${result}" STREQUAL "1" OR EXISTS "${conditional_output}" OR diagnostic EQUAL -1)
+    message(FATAL_ERROR "Expected '${expected_error}', got ${result}: ${error}")
+  endif()
+  message(STATUS "${error}")
+endfunction()
+
+check_conditional_error("jz missing\n" ":1:4: Unknown label: missing")
+check_conditional_error("jnz far_target\nrepeat 128 db 0\nfar_target:\nnop\n"
+  ":1:5: Relative jump out of range for label: far_target")

@@ -63,6 +63,10 @@ add_test(NAME osasm_x86_decode_test COMMAND osasm_x86_decode_test
   "${EXAMPLES_DIR}/decode.asm" "$<TARGET_FILE:x86_cpu>"
   "${CMAKE_CURRENT_BINARY_DIR}/x86_decode_$<CONFIG>.bin")
 
+add_test(NAME osasm_control_flow_test COMMAND osasm_x86_decode_test
+  "${EXAMPLES_DIR}/control_flow.asm" "$<TARGET_FILE:x86_cpu>"
+  "${CMAKE_CURRENT_BINARY_DIR}/control_flow_$<CONFIG>.bin" "control-flow")
+
 foreach(bits IN ITEMS 16 32 64)
   add_test(NAME osasm_memory_${bits}_test COMMAND osasm_x86_decode_test
     "${EXAMPLES_DIR}/memory_${bits}.asm" "$<TARGET_FILE:x86_cpu>"

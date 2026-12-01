@@ -344,18 +344,350 @@ int main(int argc, char **argv)
     };
 
     const ModeCase modes[] = {
-        {X86Mode::Bits16, "Bits16", 32768,
-         {0xE9, 0xFE, 0xFF}, {0xE9, 0, 0x80}, {0xE9, 0xFF, 0x7F},
-         {0xE9, 1, 0, 0x90, 0xE9, 0xF9, 0xFF, 0xEB, 0xF7}},
-        {X86Mode::Bits32, "Bits32", 2147483648LL,
-         {0xE9, 0xFE, 0xFF, 0xFF, 0xFF}, {0xE9, 0, 0, 0, 0x80}, {0xE9, 0xFF, 0xFF, 0xFF, 0x7F},
-         {0xE9, 1, 0, 0, 0, 0x90, 0xE9, 0xF5, 0xFF, 0xFF, 0xFF, 0xEB, 0xF3}},
-        {X86Mode::Bits64, "Bits64", 2147483648LL,
-         {0xE9, 0xFE, 0xFF, 0xFF, 0xFF}, {0xE9, 0, 0, 0, 0x80}, {0xE9, 0xFF, 0xFF, 0xFF, 0x7F},
-         {0xE9, 1, 0, 0, 0, 0x90, 0xE9, 0xF5, 0xFF, 0xFF, 0xFF, 0xEB, 0xF3}},
+        {X86Mode::Bits16, "Bits16", 32768, {0xE9, 0xFE, 0xFF}, {0xE9, 0, 0x80}, {0xE9, 0xFF, 0x7F}, {0xE9, 1, 0, 0x90, 0xE9, 0xF9, 0xFF, 0xEB, 0xF7}},
+        {X86Mode::Bits32, "Bits32", 2147483648LL, {0xE9, 0xFE, 0xFF, 0xFF, 0xFF}, {0xE9, 0, 0, 0, 0x80}, {0xE9, 0xFF, 0xFF, 0xFF, 0x7F}, {0xE9, 1, 0, 0, 0, 0x90, 0xE9, 0xF5, 0xFF, 0xFF, 0xFF, 0xEB, 0xF3}},
+        {X86Mode::Bits64, "Bits64", 2147483648LL, {0xE9, 0xFE, 0xFF, 0xFF, 0xFF}, {0xE9, 0, 0, 0, 0x80}, {0xE9, 0xFF, 0xFF, 0xFF, 0x7F}, {0xE9, 1, 0, 0, 0, 0x90, 0xE9, 0xF5, 0xFF, 0xFF, 0xFF, 0xEB, 0xF3}},
     };
 
     X86Cpu cpu;
+    cpu.set_mode(X86Mode::Bits16);
+
+    Bytes memory_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"ax"}, MemoryOperand{"bx"}},
+            memory_bytes) ||
+        memory_bytes != Bytes{0x8B, 0x07})
+    {
+        std::cerr << "Expected mov ax, [bx] to encode as 8B 07\n";
+        return 1;
+    }
+    std::cout << "mov ax, [bx]: " << hex_bytes(memory_bytes) << '\n';
+
+    Bytes bp_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"ax"}, MemoryOperand{"bp"}},
+            bp_bytes) ||
+        bp_bytes != Bytes{0x8B, 0x46, 0x00})
+    {
+        std::cerr << "Expected mov ax, [bp] to encode as 8B 46 00\n";
+        return 1;
+    }
+
+    std::cout << "mov ax, [bp]: " << hex_bytes(bp_bytes) << '\n';
+
+    std::size_t decode_offset = 0;
+    std::string decoded_text;
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), memory_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != memory_bytes.size() ||
+        decoded_text != "mov ax, [bx]")
+    {
+        std::cerr << "Failed to decode mov ax, [bx]\n";
+        return 1;
+    }
+
+    decode_offset = 0;
+    if (!cpu.decoder()->decode(*cpu.register_file(), bp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != bp_bytes.size() ||
+        decoded_text != "mov ax, [bp]")
+    {
+        std::cerr << "Failed to decode mov ax, [bp]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+
+    const std::vector<Bytes> invalid_memory16 = {
+        {0x8B},             // Missing ModR/M
+        {0x8B, 0x46},       // Missing [bp] displacement
+        {0x8B, 0x46, 0x01}, // Nonzero displacement isn't supported yet
+        {0x8B, 0xC0},       // Register-only form
+    };
+
+    for (const auto &invalid : invalid_memory16)
+    {
+        decode_offset = 0;
+        decoded_text = "unchanged";
+
+        if (cpu.decoder()->decode(*cpu.register_file(), invalid,
+                                  decode_offset, decoded_text) ||
+            decode_offset != 0 || decoded_text != "unchanged")
+        {
+            std::cerr << "Invalid memory load changed decoder state\n";
+            return 1;
+        }
+    }
+
+    cpu.set_mode(X86Mode::Bits32);
+
+    Bytes memory32_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"eax"}, MemoryOperand{"ebx"}},
+            memory32_bytes) ||
+        memory32_bytes != Bytes{0x8B, 0x03})
+    {
+        std::cerr << "Expected mov eax, [ebx] to encode as 8B 03\n";
+        return 1;
+    }
+
+    std::cout << "mov eax, [ebx]: " << hex_bytes(memory32_bytes) << '\n';
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), memory32_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != memory32_bytes.size() ||
+        decoded_text != "mov eax, [ebx]")
+    {
+        std::cerr << "Failed to decode mov eax, [ebx]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+
+    Bytes ebp_bytes;
+
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"eax"}, MemoryOperand{"ebp"}},
+            ebp_bytes) ||
+        ebp_bytes != Bytes{0x8B, 0x45, 0x00})
+    {
+        std::cerr << "Expected mov eax, [ebp] to encode as 8B 45 00\n";
+        return 1;
+    }
+
+    std::cout << "mov eax, [ebp]: " << hex_bytes(ebp_bytes) << '\n';
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), ebp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != ebp_bytes.size() ||
+        decoded_text != "mov eax, [ebp]")
+    {
+        std::cerr << "Failed to decode mov eax, [ebp]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+    Bytes esp_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"eax"}, MemoryOperand{"esp"}},
+            esp_bytes) ||
+        esp_bytes != Bytes{0x8B, 0x04, 0x24})
+    {
+        std::cerr << "Expected mov eax, [esp] to encode as 8B 04 24\n";
+        return 1;
+    }
+
+    std::cout << "mov eax, [esp]: " << hex_bytes(esp_bytes) << '\n';
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), esp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != esp_bytes.size() ||
+        decoded_text != "mov eax, [esp]")
+    {
+        std::cerr << "Failed to decode mov eax, [esp]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+
+    const std::vector<Bytes> invalid_memory32 = {
+        {0x8B},             // Missing ModR/M
+        {0x8B, 0x45},       // Missing [ebp] displacement
+        {0x8B, 0x45, 0x01}, // Nonzero displacement
+        {0x8B, 0x04},       // Missing SIB
+        {0x8B, 0x04, 0x04}, // Unsupported indexed address
+        {0x8B, 0xC0},       // Register-only form
+    };
+
+    for (const auto &invalid : invalid_memory32)
+    {
+        decode_offset = 0;
+        decoded_text = "unchanged";
+
+        if (cpu.decoder()->decode(*cpu.register_file(), invalid,
+                                  decode_offset, decoded_text) ||
+            decode_offset != 0 || decoded_text != "unchanged")
+        {
+            std::cerr << "Invalid 32-bit memory load changed decoder state\n";
+            return 1;
+        }
+    }
+
+    cpu.set_mode(X86Mode::Bits64);
+
+    Bytes memory64_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"rax"}, MemoryOperand{"rbx"}},
+            memory64_bytes) ||
+        memory64_bytes != Bytes{0x48, 0x8B, 0x03})
+    {
+        std::cerr << "Expected mov rax, [rbx] to encode as 48 8B 03\n";
+        return 1;
+    }
+
+    std::cout << "mov rax, [rbx]: " << hex_bytes(memory64_bytes) << '\n';
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), memory64_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != memory64_bytes.size() ||
+        decoded_text != "mov rax, [rbx]")
+    {
+        std::cerr << "Failed to decode mov rax, [rbx]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+    Bytes rsp_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"eax"}, MemoryOperand{"rsp"}},
+            rsp_bytes) ||
+        rsp_bytes != Bytes{0x8B, 0x04, 0x24})
+    {
+        std::cerr << "Expected mov eax, [rsp] to encode as 8B 04 24\n";
+        return 1;
+    }
+
+    std::cout << "mov eax, [rsp]: " << hex_bytes(rsp_bytes) << '\n';
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), rsp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != rsp_bytes.size() ||
+        decoded_text != "mov eax, [rsp]")
+    {
+        std::cerr << "Failed to decode mov eax, [rsp]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+    Bytes rbp_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(),
+            "mov",
+            {RegisterOperand{"rax"}, MemoryOperand{"rbp"}},
+            rbp_bytes) ||
+        rbp_bytes != Bytes{0x48, 0x8B, 0x45, 0x00})
+    {
+        std::cerr << "Expected mov rax, [rbp] to encode as 48 8B 45 00\n";
+        return 1;
+    }
+
+    std::cout << "mov rax, [rbp]: " << hex_bytes(rbp_bytes) << '\n';
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), rbp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != rbp_bytes.size() ||
+        decoded_text != "mov rax, [rbp]")
+    {
+        std::cerr << "Failed to decode mov rax, [rbp]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+
+    const Bytes rex_rsp_bytes = {0x48, 0x8B, 0x04, 0x24};
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), rex_rsp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != rex_rsp_bytes.size() ||
+        decoded_text != "mov rax, [rsp]")
+    {
+        std::cerr << "Failed to decode mov rax, [rsp]\n";
+        return 1;
+    }
+
+    std::cout << "Decoded: " << decoded_text << '\n';
+
+    const std::vector<Bytes> invalid_memory64 = {
+        {0x90, 0x48},                   // Missing opcode
+        {0x90, 0x48, 0x8B},             // Missing ModR/M
+        {0x90, 0x48, 0x8B, 0x45},       // Missing displacement
+        {0x90, 0x48, 0x8B, 0x45, 0x01}, // Unsupported displacement
+        {0x90, 0x48, 0x8B, 0x04},       // Missing SIB
+        {0x90, 0x48, 0x8B, 0x04, 0x04}, // Unsupported indexed address
+    };
+
+    for (const auto &invalid : invalid_memory64)
+    {
+        decode_offset = 1;
+        decoded_text = "unchanged";
+
+        if (cpu.decoder()->decode(*cpu.register_file(), invalid,
+                                  decode_offset, decoded_text) ||
+            decode_offset != 1 || decoded_text != "unchanged")
+        {
+            std::cerr << "Invalid 64-bit memory load changed decoder state\n";
+            return 1;
+        }
+    }
+    Bytes other_registers;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"rdx"}, MemoryOperand{"rsi"}},
+            other_registers) ||
+        other_registers != Bytes{0x48, 0x8B, 0x16})
+    {
+        std::cerr << "Failed to encode mov rdx, [rsi]\n";
+        return 1;
+    }
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), other_registers,
+                               decode_offset, decoded_text) ||
+        decode_offset != other_registers.size() ||
+        decoded_text != "mov rdx, [rsi]")
+    {
+        std::cerr << "Failed to decode mov rdx, [rsi]\n";
+        return 1;
+    }
+
+    Bytes rejected_bytes{0x90};
+
+    if (cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"rax"}, MemoryOperand{"ebx"}},
+            rejected_bytes) ||
+        rejected_bytes != Bytes{0x90})
+    {
+        std::cerr << "Invalid address base changed encoder output\n";
+        return 1;
+    }
+
     for (const auto &mode : modes)
     {
         cpu.set_mode(mode.mode);
@@ -383,6 +715,18 @@ int main(int argc, char **argv)
         }
         std::cout << mode.name << " near jump -2: " << hex_bytes(mode.negative_two)
                   << ", far jump " << (supports_far_jump ? "accepted" : "rejected") << '\n';
+    }
+    const Bytes instruction_stream = {0x90, 0x48, 0x8B, 0x04, 0x24, 0x90};
+    decode_offset = 1;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), instruction_stream,
+                               decode_offset, decoded_text) ||
+        decode_offset != 5 ||
+        decoded_text != "mov rax, [rsp]")
+    {
+        std::cerr << "Failed to decode memory load within instruction stream\n";
+        return 1;
     }
     return check_configuration_restore() && check_mov_imm64(argv[2]) ? 0 : 1;
 }

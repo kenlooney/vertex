@@ -200,11 +200,21 @@ public:
             {
                 return decode_mov_89(registers, bytes, offset, text, true);
             }
+            if (bytes[offset + 1] == 0x8B)
+            {
+                return decode_mov_memory_wide(registers, bytes, offset, text, true);
+            }
             return decode_mov_b8(registers, bytes, offset, text, true);
         case 0x89: // MOV r/m16, r16 opcode
             return decode_mov_89(registers, bytes, offset, text);
         case 0xCD: // INT opcode
             return decode_interrupt(registers, bytes, offset, text);
+
+        case 0x8B:
+            if (selected_mode != X86Mode::Bits16)
+                return decode_mov_memory_wide(registers, bytes, offset, text);
+            return decode_mov_memory(registers, bytes, offset, text);
+
         default:
             return false;
         }
@@ -408,6 +418,109 @@ private:
 
         return false;
     }
+    bool decode_mov_memory(const RegisterFile &registers,
+                           const std::vector<std::uint8_t> &bytes,
+                           std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits16 || bytes.size() - offset < 2)
+        {
+            return false;
+        }
+
+        const auto modrm = bytes[offset + 1];
+        const auto mod = (modrm >> 6) & 3;
+        const auto destination_code = (modrm >> 3) & 7;
+        const auto base_code = modrm & 7;
+
+        const char *base = nullptr;
+        std::size_t instruction_size = 2;
+
+        if (mod == 0)
+        {
+            if (base_code == 4)
+                base = "si";
+            else if (base_code == 5)
+                base = "di";
+            else if (base_code == 7)
+                base = "bx";
+        }
+        else if (mod == 1 && base_code == 6 &&
+                 bytes.size() - offset >= 3 && bytes[offset + 2] == 0)
+        {
+            base = "bp";
+            instruction_size = 3;
+        }
+
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!base || !file)
+        {
+            return false;
+        }
+
+        const auto *destination = file->getRegisterByCode(destination_code, 16);
+        if (!destination)
+        {
+            return false;
+        }
+
+        text = "mov " + destination->getName() + ", [" + base + "]";
+        offset += instruction_size;
+        return true;
+    }
+    bool decode_mov_memory_wide(const RegisterFile &registers,
+                                const std::vector<std::uint8_t> &bytes,
+                                std::size_t &offset, std::string &text, bool rex_w = false)
+    {
+        const std::size_t prefix_size = rex_w ? 1 : 0;
+
+        if (bytes.size() - offset < prefix_size + 2)
+        {
+            return false;
+        }
+
+        const auto modrm = bytes[offset + prefix_size + 1];
+        const auto mod = (modrm >> 6) & 3;
+        const auto destination_code = (modrm >> 3) & 7;
+        const auto base_code = modrm & 7;
+
+        std::size_t instruction_size = prefix_size + 2;
+
+        if (mod == 0 && base_code == 4 &&
+            bytes.size() - offset >= prefix_size + 3 &&
+            bytes[offset + prefix_size + 2] == 0x24)
+        {
+            instruction_size = prefix_size + 3;
+        }
+        else if (mod == 1 && base_code == 5 &&
+                 bytes.size() - offset >= prefix_size + 3 &&
+                 bytes[offset + prefix_size + 2] == 0)
+        {
+            instruction_size = prefix_size + 3;
+        }
+        else if (mod != 0 || base_code == 4 || base_code == 5)
+        {
+            return false;
+        }
+
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!file)
+        {
+            return false;
+        }
+
+        const auto *destination = file->getRegisterByCode(destination_code, rex_w ? 64 : 32);
+        const auto base_width = selected_mode == X86Mode::Bits64 ? 64 : 32;
+        const auto *base = file->getRegisterByCode(base_code, base_width);
+
+        if (!destination || !base)
+        {
+            return false;
+        }
+
+        text = "mov " + destination->getName() + ", [" + base->getName() + "]";
+        offset += instruction_size;
+        return true;
+    }
 };
 
 class X86Encoder : public Encoder
@@ -484,7 +597,8 @@ private:
     {
         return encode_mov_reg8_imm8(registers, operands, bytes) ||
                encode_mov_b8(registers, operands, bytes) ||
-               encode_mov_89(registers, operands, bytes);
+               encode_mov_89(registers, operands, bytes) ||
+               encode_mov_memory(registers, operands, bytes);
     }
     bool encode_mov_b8(const RegisterFile &registers,
                        const std::vector<Operand> &operands,
@@ -632,9 +746,9 @@ private:
         return true;
     }
     bool encode_interrupt(const RegisterFile &, const std::vector<Operand> &operands,
-                    std::vector<std::uint8_t> &bytes)
+                          std::vector<std::uint8_t> &bytes)
     {
-       
+
         if (operands.size() != 1)
         {
             std::cerr << "Interrupt instruction requires exactly one operand\n";
@@ -654,6 +768,93 @@ private:
         }
         bytes.push_back(0xCD);
         bytes.push_back(static_cast<std::uint8_t>(interrupt_number));
+        return true;
+    }
+
+    bool encode_mov_memory(const RegisterFile &registers,
+                           const std::vector<Operand> &operands,
+                           std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+
+        const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *memory = std::get_if<MemoryOperand>(&operands[1]);
+        if (!destination || !memory)
+        {
+            return false;
+        }
+
+        const auto *reg = dynamic_cast<const X86Register *>(
+            registers.getRegisterByName(destination->name));
+        if (!reg || reg->group_code() > 7)
+        {
+            return false;
+        }
+
+        const bool rex_w = selected_mode == X86Mode::Bits64 &&
+                           reg->getWidth() == 64;
+        const std::size_t width = selected_mode == X86Mode::Bits16 ? 16 : 32;
+
+        if (reg->getWidth() != width && !rex_w)
+        {
+            return false;
+        }
+
+        std::uint8_t base_code;
+        std::uint8_t mod = 0;
+
+        if (selected_mode == X86Mode::Bits16)
+        {
+            if (memory->base == "si")
+                base_code = 4;
+            else if (memory->base == "di")
+                base_code = 5;
+            else if (memory->base == "bx")
+                base_code = 7;
+            else if (memory->base == "bp")
+            {
+                base_code = 6;
+                mod = 0x40;
+            }
+            else
+                return false;
+        }
+        else
+        {
+            const auto *base = dynamic_cast<const X86Register *>(
+                registers.getRegisterByName(memory->base));
+
+            if (!base || base->getWidth() != (selected_mode == X86Mode::Bits64 ? 64 : 32) || base->group_code() > 7)
+            {
+                return false;
+            }
+
+            base_code = static_cast<std::uint8_t>(base->group_code());
+            if (base_code == 5)
+            {
+                mod = 0x40;
+            }
+        }
+
+        const auto modrm = static_cast<std::uint8_t>(
+            mod | (reg->group_code() << 3) | base_code);
+
+        if (rex_w)
+        {
+            bytes.push_back(0x48);
+        }
+        bytes.insert(bytes.end(), {0x8B, modrm});
+        if (selected_mode != X86Mode::Bits16 && base_code == 4)
+        {
+            bytes.push_back(0x24);
+        }
+        if (mod == 0x40)
+        {
+            bytes.push_back(0); // Zero displacement
+        }
         return true;
     }
 

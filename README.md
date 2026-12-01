@@ -127,6 +127,33 @@ the source register code, and its `r/m` field holds the destination code.
 The decoder uses the mode and REX.W prefix to look up both names. This form
 supports the eight registers listed above for each width.
 
+### x86 memory loads through the CPU API
+
+The x86 encoder and decoder support `mov` from a single-register memory
+address into a general-purpose register using opcode `8B`. These forms are
+available through the CPU API; KASM does not yet parse bracketed memory
+operands, so the examples below are not currently accepted as source code.
+
+| CPU mode | Destination width | Address bases | Example decoded text | Encoded bytes |
+| --- | --- | --- | --- | --- |
+| `code16` | 16-bit | `bx`, `si`, `di`, `bp` | `mov ax, [bp]` | `8B 46 00` |
+| `code32` | 32-bit | `eax`, `ecx`, `edx`, `ebx`, `esp`, `ebp`, `esi`, `edi` | `mov eax, [esp]` | `8B 04 24` |
+| `code64` | 32- or 64-bit | `rax`, `rcx`, `rdx`, `rbx`, `rsp`, `rbp`, `rsi`, `rdi` | `mov rax, [rbx]` | `48 8B 03` |
+
+For example, with a CPU configured for `code16`, pass
+`{RegisterOperand{"ax"}, MemoryOperand{"bx"}}` to its encoder with the
+mnemonic `mov` to emit `8B 07`. The ModR/M `reg` field selects the
+destination. The special bases `bp`, `ebp`, and `rbp` require a zero
+displacement byte; `esp` and `rsp` require the SIB byte `24`. In `code64`,
+REX.W (`48`) selects a 64-bit destination; an unprefixed load selects a
+32-bit destination but still uses a 64-bit base.
+
+Only the default address size and the single-register forms above are
+supported. Indexed addresses, nonzero displacements, address-size overrides,
+memory stores, and extended registers `r8`–`r15` are not implemented by this
+codec. A rejected encode leaves the output unchanged, and an unsupported or
+truncated decode leaves its offset and text unchanged.
+
 ### Repeating data and padding
 
 `repeat <count> <data directive> <value>` repeats a single `db`, `dw`, `dd`,
@@ -442,6 +469,9 @@ immediate far-jump restriction. It also round-trips all eight `B8`–`BF`
 `mov` opcodes in each mode and checks the offset of a following instruction.
 Interrupt tests cover assembly and round trips for `0`, `128`, and `255`,
 invalid operands, and truncated input in each mode.
+It also tests API-level memory loads in all three modes, including the
+special base encodings, REX.W, nonzero decode offsets, and rejection without
+changing encoder or decoder output.
 
 ```powershell
 cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
@@ -482,8 +512,9 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
 `mov`), `B8`–`BF` (wider register-immediate `mov`), and `89` (register-to-register
-`mov`). It also recognizes `CD` followed by an interrupt number. The `48`
-prefix selects the 64-bit forms of `B8`–`BF` and `89`.
+`mov`), and the supported memory-load forms of `8B` described above. It also
+recognizes `CD` followed by an interrupt number. The `48` prefix selects the
+64-bit forms of `B8`–`BF`, `89`, and `8B`.
 Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
 `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
 Relative jumps print a signed displacement. Far jumps print `segment:offset` in
@@ -551,7 +582,7 @@ class, a registration macro, and a loader.
 
 | Kind | Base class | Registration macro | Loader | ABI |
 | --- | --- | --- | --- | ---: |
-| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 8 |
+| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 9 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
 | Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 7 |
 
@@ -599,6 +630,9 @@ CPU ABI **8** adds the optional `Cpu::configure()` and `Cpu::configuration()`
 hooks. The CPU plugin interprets the setting and reports its current setting
 in a form that can be passed back to `configure()`.
 
+CPU ABI **9** adds `MemoryOperand` to the shared `Operand` variant used by
+the encoder interface. Rebuild CPU plugins against the updated headers.
+
 Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
 `Grammar::collect_bytes()` overload. The map returns emitted byte ranges
 and label definitions after successful collection. Rebuild CPU and grammar
@@ -622,8 +656,10 @@ examples/       Sample assembly input
 # Temporary Tutorial Progress
 This section will be removed after AI agents have reviewed and verified the work has succeeded.
 ## Working on
-- http://127.0.0.1:3000/chapter_54.html#54-encode-and-decode-a-software-interrupt
+- http://127.0.0.1:3000/chapter_55.html#55-encode-and-decode-a-16-bit-memory-load
 
 ## Completed but not reviewed
+- http://127.0.0.1:3000/chapter_54.html#54-encode-and-decode-a-software-interrupt
+
 - http://127.0.0.1:3000/chapter_53.html#53-point-diagnostics-at-the-source-span
 

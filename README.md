@@ -127,6 +127,26 @@ the source register code, and its `r/m` field holds the destination code.
 The decoder uses the mode and REX.W prefix to look up both names. This form
 supports the eight registers listed above for each width.
 
+### x86 segment-register moves
+
+In `code16` and `code32`, OSASM supports register-only moves between a 16-bit
+general register and `es`, `cs`, `ss`, or `ds`. MOV can read `cs`. Loading
+`cs` is rejected.
+
+| Instruction | `code16` | `code32` |
+| --- | --- | --- |
+| `mov ds, ax` | `8E D8` | `8E D8` |
+| `mov ax, cs` | `8C C8` | `66 8C C8` |
+
+The ModR/M `reg` field selects the segment register, and `r/m` selects the
+general register. The `66` prefix selects a 16-bit destination for a segment
+read in `code32`. The decoder follows the same supported forms as the encoder.
+
+See [the 16-bit example](examples/segment_registers_16.asm) and
+[the 32-bit example](examples/segment_registers_32.asm). Run
+`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_segment_registers_'`
+to see their bytes and decoded instructions.
+
 ### x86 memory loads
 
 OSASM assembles bracketed x86 memory loads in KASM. Use `mov register, [base]`

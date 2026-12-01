@@ -586,7 +586,7 @@ private:
         return true;
     }
 
-    static bool resolve_jump_fixups(const std::vector<JumpFixup> &fixups,
+    bool resolve_jump_fixups(const std::vector<JumpFixup> &fixups,
                                     const SymbolTable &symbols,
                                     Cpu &cpu,
                                     std::vector<std::uint8_t> &bytes,
@@ -598,6 +598,7 @@ private:
             if (!target)
             {
                 error = "Unknown label: " + fixup.target;
+                set_error_location(filename, fixup.source_span);
                 return false;
             }
 
@@ -607,6 +608,7 @@ private:
             if (distance > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
             {
                 error = "Relative jump out of range for label: " + fixup.target;
+                set_error_location(filename, fixup.source_span);
                 return false;
             }
             const auto magnitude = static_cast<std::int64_t>(distance);
@@ -616,6 +618,7 @@ private:
                 !cpu.configure(cpu_option))
             {
                 error = "Could not configure the CPU for jump to label: " + fixup.target;
+                set_error_location(filename, fixup.source_span);
                 return false;
             }
 
@@ -624,11 +627,13 @@ private:
                                        {RelativeOperand{displacement}}, encoded))
             {
                 error = "Relative jump out of range for label: " + fixup.target;
+                set_error_location(filename, fixup.source_span);
                 return false;
             }
             if (encoded.size() != fixup.next_offset - fixup.instruction_offset)
             {
                 error = "Relative jump changed size for label: " + fixup.target;
+                set_error_location(filename, fixup.source_span);
                 return false;
             }
 

@@ -368,7 +368,16 @@ The x86 encoder and decoder support all 16 short conditional branch opcodes
 and `jnle`. Each takes a signed one-byte displacement from the end of the
 instruction. For example, the encoder API accepts `jz` with
 `RelativeOperand{-2}` and emits `74 FE`, which decodes as `jz relative -2`.
-KASM label fixups currently handle the unconditional `jmp` and `jmp near` forms.
+
+KASM accepts `jz label` and `jnz label`. The first pass emits a two-byte
+placeholder and records the mnemonic as the encoder key. The second pass
+measures the displacement from the end of the branch and uses that same key
+to patch the bytes. Unknown targets and displacements outside `-128` to
+`127` are reported at the label reference.
+
+[examples/control_flow.asm](examples/control_flow.asm) demonstrates both
+directions. Run `ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_control_flow_test$'`
+to see the symbol offsets, produced bytes, and decoded instructions.
 
 ### Adding another jump form
 

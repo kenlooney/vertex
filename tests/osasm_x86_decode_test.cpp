@@ -14,7 +14,7 @@
 
 int main(int argc, char* argv[]) {
     if (argc != 4 && argc != 5) {
-        std::cerr << "Usage: osasm_x86_decode_test <source> <cpu-plugin> <output> [memory-mode]\n";
+        std::cerr << "Usage: osasm_x86_decode_test <source> <cpu-plugin> <output> [test-case]\n";
         return 1;
     }
 
@@ -47,6 +47,11 @@ int main(int argc, char* argv[]) {
     Options options;
     options.add(std::make_unique<StringOption>("input", argv[1]));
     options.add(std::make_unique<StringOption>("output", argv[3]));
+    const std::string test_case = argc == 5 ? argv[4] : "";
+    const std::string map_path = std::string(argv[3]) + ".csv";
+    if (test_case == "control-flow") {
+        options.add(std::make_unique<StringOption>("debug-map", map_path));
+    }
     const auto result = assembler.assemble(source, options);
     if (!result || result->failed()) {
         std::cerr << "Could not assemble " << source.path << '\n';
@@ -69,8 +74,22 @@ int main(int argc, char* argv[]) {
     std::vector<ExpectedInstruction> expected = {
         {"mov al, 1", 2}, {"mov cl, 2", 4}, {"nop", 5}, {"jmp near relative 1", 8},
         {"nop", 9}, {"jmp relative -6", 11}, {"jmp near relative -9", 14}};
-    if (argc == 5) {
-        const std::string mode = argv[4];
+    if (test_case == "control-flow") {
+        expected_bytes = {0xB0, 0x00, 0x74, 0x04, 0xB0, 0x01, 0x75, 0xF8, 0x90};
+        expected = {
+            {"mov al, 0", 2}, {"jz relative 4", 4}, {"mov al, 1", 6},
+            {"jnz relative -8", 8}, {"nop", 9}};
+
+        std::ifstream map(map_path);
+        const std::string records{std::istreambuf_iterator<char>(map), std::istreambuf_iterator<char>()};
+        if (!map || records.find("\nsymbol,0,0,start,") == std::string::npos ||
+            records.find("\nsymbol,8,0,done,") == std::string::npos) {
+            std::cerr << "Expected start at byte 0 and done at byte 8 in the debug map\n";
+            return 1;
+        }
+        std::cout << "Symbol addresses: start=0, done=8\n";
+    } else if (argc == 5) {
+        const auto& mode = test_case;
         if (mode == "code16") {
             expected_bytes = {0x8B, 0x07, 0x8B, 0x46, 0x00};
             expected = {{"mov ax, [bx]", 2}, {"mov ax, [bp]", 5}};

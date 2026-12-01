@@ -582,6 +582,8 @@ Running the same configuration again replaces the file's contents.
 Pushes to `dev` publish prereleases named `vertex-dev-v<version>`. Pushes or merges to
 `main` publish stable releases named `vertex-v<version>`. Both names use the version
 declared by `project(... VERSION ...)` in [`CMakeLists.txt`](CMakeLists.txt).
+The workflow builds the user manual from its chapter sources using that same
+version and includes the generated PDF in every release archive.
 
 The release workflow runs on GitHub's standard Ubuntu, Windows, and macOS runners.
 It produces packages for:

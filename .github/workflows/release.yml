@@ -51,6 +51,25 @@ jobs:
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - name: Set up Python for the user manual
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Generate the user manual
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          python -m pip install -r docs/manual/requirements.txt
+          python docs/manual/build.py --expect-version "$VERSION"
+
+      - name: Upload the generated user manual
+        uses: actions/upload-artifact@v4
+        with:
+          name: vertex-user-manual
+          path: Vertex-OSASM-User-Manual.pdf
+          if-no-files-found: error
+
   build:
     needs: metadata
     strategy:
@@ -121,6 +140,12 @@ jobs:
       - name: Build
         shell: bash
         run: cmake --build build-release --config Release
+
+      - name: Download the generated user manual
+        uses: actions/download-artifact@v4
+        with:
+          name: vertex-user-manual
+          path: .
 
       - name: Install
         shell: bash

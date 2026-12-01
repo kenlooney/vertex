@@ -149,7 +149,7 @@ def cover(canvas, document):
     canvas.setFillColor(colors.HexColor("#71DED2"))
     canvas.rect(MARGIN, 606, 48, 4, fill=1, stroke=0)
     canvas.setFont("Helvetica-Bold", 12)
-    canvas.drawString(MARGIN, 576, f"FIRST EDITION  /  VERTEX {document.version}")
+    canvas.drawString(MARGIN, 576, f"VERTEX {document.version}")
     canvas.setFillColor(colors.white)
     canvas.setFont("Helvetica-Bold", 48)
     canvas.drawString(MARGIN - 2, 506, "Vertex and OSASM")
@@ -191,7 +191,7 @@ def build(output, version):
     output.parent.mkdir(parents=True, exist_ok=True)
     document = Manual(
         str(output), pagesize=letter, title=TITLE, author="Vertex project",
-        subject=f"First edition for Vertex {version}", invariant=1,
+        subject=f"User manual for Vertex {version}", invariant=1,
         leftMargin=MARGIN, rightMargin=MARGIN, topMargin=66, bottomMargin=63,
     )
     document.version = version

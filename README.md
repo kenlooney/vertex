@@ -148,11 +148,21 @@ displacement byte; `esp` and `rsp` require the SIB byte `24`. In `code64`,
 REX.W (`48`) selects a 64-bit destination; an unprefixed load selects a
 32-bit destination but still uses a 64-bit base.
 
-Only the default address size and the single-register forms above are
-supported. Indexed addresses, nonzero displacements, address-size overrides,
-memory stores, and extended registers `r8`–`r15` are not implemented by this
-codec. A rejected encode leaves the output unchanged, and an unsupported or
-truncated decode leaves its offset and text unchanged.
+The CPU API also supports a scaled index without a displacement in `code32`
+and `code64`. Use `MemoryOperand{"ebx", "ecx", 4}` for `[ebx+ecx*4]` in
+`code32`, or `MemoryOperand{"rbx", "rcx", 4}` for `[rbx+rcx*4]` in
+`code64`. A load into `eax` encodes the first as `8B 04 8B`; a load into
+`rax` encodes the second as `48 8B 04 8B`. The supported scales are 1, 2, 4,
+and 8. Base and index registers must match the mode's default address width.
+`esp` and `rsp` may be bases but not indexes; indexed `ebp` or `rbp` bases
+are not supported. In `code64`, indexed loads currently require a 64-bit
+destination and REX.W; indexed loads into 32-bit destinations are not
+implemented.
+
+Nonzero displacements, address-size overrides, memory stores, and extended
+registers `r8`–`r15` are not implemented by this codec. A rejected encode
+leaves the output unchanged, and an unsupported or truncated decode leaves
+its offset and text unchanged.
 
 ### Repeating data and padding
 
@@ -471,7 +481,8 @@ Interrupt tests cover assembly and round trips for `0`, `128`, and `255`,
 invalid operands, and truncated input in each mode.
 It also tests API-level memory loads in all three modes, including the
 special base encodings, REX.W, nonzero decode offsets, and rejection without
-changing encoder or decoder output.
+changing encoder or decoder output. Scaled-index tests cover all four scales
+in 32-bit mode, 64-bit round trips, and invalid addresses.
 
 ```powershell
 cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
@@ -582,7 +593,7 @@ class, a registration macro, and a loader.
 
 | Kind | Base class | Registration macro | Loader | ABI |
 | --- | --- | --- | --- | ---: |
-| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 9 |
+| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 10 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
 | Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 7 |
 
@@ -631,7 +642,8 @@ hooks. The CPU plugin interprets the setting and reports its current setting
 in a form that can be passed back to `configure()`.
 
 CPU ABI **9** adds `MemoryOperand` to the shared `Operand` variant used by
-the encoder interface. Rebuild CPU plugins against the updated headers.
+the encoder interface. CPU ABI **10** extends it with an optional index and
+scale. Rebuild CPU plugins against the updated headers.
 
 Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
 `Grammar::collect_bytes()` overload. The map returns emitted byte ranges
@@ -653,13 +665,4 @@ targets/
 tests/          CTest-based tests
 examples/       Sample assembly input
 ```
-# Temporary Tutorial Progress
-This section will be removed after AI agents have reviewed and verified the work has succeeded.
-## Working on
-- http://127.0.0.1:3000/chapter_55.html#55-encode-and-decode-a-16-bit-memory-load
-
-## Completed but not reviewed
-- http://127.0.0.1:3000/chapter_54.html#54-encode-and-decode-a-software-interrupt
-
-- http://127.0.0.1:3000/chapter_53.html#53-point-diagnostics-at-the-source-span
 

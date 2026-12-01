@@ -424,6 +424,19 @@ int main(int argc, char **argv)
         }
     }
 
+    const Bytes si_then_byte = {0x8B, 0x04, 0x8B};
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), si_then_byte,
+                               decode_offset, decoded_text) ||
+        decode_offset != 2 ||
+        decoded_text != "mov ax, [si]")
+    {
+        std::cerr << "Failed to decode 16-bit [si]\n";
+        return 1;
+    }
+
     cpu.set_mode(X86Mode::Bits32);
 
     Bytes memory32_bytes;
@@ -510,12 +523,14 @@ int main(int argc, char **argv)
     std::cout << "Decoded: " << decoded_text << '\n';
 
     const std::vector<Bytes> invalid_memory32 = {
-        {0x8B},             // Missing ModR/M
-        {0x8B, 0x45},       // Missing [ebp] displacement
-        {0x8B, 0x45, 0x01}, // Nonzero displacement
-        {0x8B, 0x04},       // Missing SIB
-        {0x8B, 0x04, 0x04}, // Unsupported indexed address
-        {0x8B, 0xC0},       // Register-only form
+        {0x8B},                         // Missing ModR/M
+        {0x8B, 0x45},                   // Missing [ebp] displacement
+        {0x8B, 0x45, 0x01},             // Nonzero displacement
+        {0x8B, 0x04},                   // Missing SIB
+        {0x8B, 0x04, 0x0D},             // Unsupported no-base form
+        {0x8B, 0xC0},                   // Register-only form
+        {0x8B, 0x04, 0x23},             // Unsupported no-index SIB
+        {0x8B, 0x04, 0x0D, 0, 0, 0, 0}, // No-base SIB with displacement
     };
 
     for (const auto &invalid : invalid_memory32)
@@ -532,7 +547,225 @@ int main(int argc, char **argv)
         }
     }
 
+    Bytes scaled_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"eax"}, MemoryOperand{"ebx", "ecx", 4}},
+            scaled_bytes) ||
+        scaled_bytes != Bytes{0x8B, 0x04, 0x8B})
+    {
+        std::cerr << "Failed to encode mov eax, [ebx+ecx*4]\n";
+        return 1;
+    }
+
+    const struct
+    {
+        std::uint32_t scale;
+        std::uint8_t sib;
+    } scale_cases[] = {
+        {1, 0x0B},
+        {2, 0x4B},
+        {8, 0xCB},
+    };
+
+    for (const auto &test : scale_cases)
+    {
+        Bytes bytes;
+        if (!cpu.encoder()->encode(
+                *cpu.register_file(), "mov",
+                {RegisterOperand{"eax"}, MemoryOperand{"ebx", "ecx", test.scale}},
+                bytes) ||
+            bytes != Bytes{0x8B, 0x04, test.sib})
+        {
+            std::cerr << "Failed to encode scale " << test.scale << '\n';
+            return 1;
+        }
+        decode_offset = 0;
+        decoded_text.clear();
+
+        const auto expected = "mov eax, [ebx+ecx*" +
+                              std::to_string(test.scale) + "]";
+
+        if (!cpu.decoder()->decode(*cpu.register_file(), bytes,
+                                   decode_offset, decoded_text) ||
+            decode_offset != bytes.size() ||
+            decoded_text != expected)
+        {
+            std::cerr << "Failed to decode scale " << test.scale << '\n';
+            return 1;
+        }
+    }
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), scaled_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != scaled_bytes.size() ||
+        decoded_text != "mov eax, [ebx+ecx*4]")
+    {
+        std::cerr << "Failed to decode scaled memory load\n";
+        return 1;
+    }
+
+    const std::vector<MemoryOperand> invalid_scaled_operands = {
+        {"ebx", "ecx", 3},        // Invalid scale
+        {"ebx", "esp", 2},        // ESP cannot be an index
+        {"ebp", "ecx", 2},        // EBP needs a displacement
+        {"ebx", "cx", 2},         // Index must be 32-bit
+        {"ebx", std::nullopt, 2}, // Scale without an index
+    };
+
+    for (const auto &memory : invalid_scaled_operands)
+    {
+        Bytes bytes{0x90};
+
+        if (cpu.encoder()->encode(
+                *cpu.register_file(), "mov",
+                {RegisterOperand{"eax"}, memory}, bytes) ||
+            bytes != Bytes{0x90})
+        {
+            std::cerr << "Invalid scaled address changed encoder output\n";
+            return 1;
+        }
+    }
+
+    Bytes other_scaled_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"edx"}, MemoryOperand{"esi", "edi", 2}},
+            other_scaled_bytes) ||
+        other_scaled_bytes != Bytes{0x8B, 0x14, 0x7E})
+    {
+        std::cerr << "Failed to encode mov edx, [esi+edi*2]\n";
+        return 1;
+    }
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), other_scaled_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != other_scaled_bytes.size() ||
+        decoded_text != "mov edx, [esi+edi*2]")
+    {
+        std::cerr << "Failed to decode mov edx, [esi+edi*2]\n";
+        return 1;
+    }
+
+    Bytes indexed_esp_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"eax"}, MemoryOperand{"esp", "eax", 1}},
+            indexed_esp_bytes) ||
+        indexed_esp_bytes != Bytes{0x8B, 0x04, 0x04})
+    {
+        std::cerr << "Failed to encode mov eax, [esp+eax*1]\n";
+        return 1;
+    }
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), indexed_esp_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != indexed_esp_bytes.size() ||
+        decoded_text != "mov eax, [esp+eax*1]")
+    {
+        std::cerr << "Failed to decode mov eax, [esp+eax*1]\n";
+        return 1;
+    }
+
+    const Bytes scaled_stream = {0x90, 0x8B, 0x04, 0x8B, 0x90};
+    decode_offset = 1;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), scaled_stream,
+                               decode_offset, decoded_text) ||
+        decode_offset != 4 ||
+        decoded_text != "mov eax, [ebx+ecx*4]")
+    {
+        std::cerr << "Failed to decode scaled load in instruction stream\n";
+        return 1;
+    }
+
     cpu.set_mode(X86Mode::Bits64);
+
+    Bytes scaled64_bytes;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"rax"}, MemoryOperand{"rbx", "rcx", 4}},
+            scaled64_bytes) ||
+        scaled64_bytes != Bytes{0x48, 0x8B, 0x04, 0x8B})
+    {
+        std::cerr << "Failed to encode mov rax, [rbx+rcx*4]\n";
+        return 1;
+    }
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), scaled64_bytes,
+                               decode_offset, decoded_text) ||
+        decode_offset != scaled64_bytes.size() ||
+        decoded_text != "mov rax, [rbx+rcx*4]")
+    {
+        std::cerr << "Failed to decode 64-bit scaled load\n";
+        return 1;
+    }
+
+    Bytes other_scaled64;
+    if (!cpu.encoder()->encode(
+            *cpu.register_file(), "mov",
+            {RegisterOperand{"rdx"}, MemoryOperand{"rsi", "rdi", 2}},
+            other_scaled64) ||
+        other_scaled64 != Bytes{0x48, 0x8B, 0x14, 0x7E})
+    {
+        std::cerr << "Failed to encode mov rdx, [rsi+rdi*2]\n";
+        return 1;
+    }
+
+    decode_offset = 0;
+    decoded_text.clear();
+
+    if (!cpu.decoder()->decode(*cpu.register_file(), other_scaled64,
+                               decode_offset, decoded_text) ||
+        decode_offset != other_scaled64.size() ||
+        decoded_text != "mov rdx, [rsi+rdi*2]")
+    {
+        std::cerr << "Failed to decode mov rdx, [rsi+rdi*2]\n";
+        return 1;
+    }
+
+    const struct
+    {
+        const char *description;
+        RegisterOperand destination;
+        MemoryOperand memory;
+    } invalid_scaled64[] = {
+        {"invalid scale", {"rax"}, {"rbx", "rcx", 3}},
+        {"rsp index", {"rax"}, {"rbx", "rsp", 2}},
+        {"rbp base", {"rax"}, {"rbp", "rcx", 2}},
+        {"32-bit base", {"rax"}, {"ebx", "rcx", 2}},
+        {"32-bit index", {"rax"}, {"rbx", "ecx", 2}},
+        {"32-bit destination", {"eax"}, {"rbx", "rcx", 2}},
+        {"extended destination", {"r8"}, {"rbx", "rcx", 2}},
+        {"extended base", {"rax"}, {"r8", "rcx", 2}},
+        {"extended index", {"rax"}, {"rbx", "r8", 2}},
+    };
+
+    for (const auto &test : invalid_scaled64)
+    {
+        Bytes bytes{0x90};
+        if (cpu.encoder()->encode(*cpu.register_file(), "mov",
+                                  {test.destination, test.memory}, bytes) ||
+            bytes != Bytes{0x90})
+        {
+            std::cerr << "Invalid 64-bit scaled address (" << test.description
+                      << ") changed encoder output or was accepted\n";
+            return 1;
+        }
+    }
 
     Bytes memory64_bytes;
     if (!cpu.encoder()->encode(
@@ -637,7 +870,7 @@ int main(int argc, char **argv)
         {0x90, 0x48, 0x8B, 0x45},       // Missing displacement
         {0x90, 0x48, 0x8B, 0x45, 0x01}, // Unsupported displacement
         {0x90, 0x48, 0x8B, 0x04},       // Missing SIB
-        {0x90, 0x48, 0x8B, 0x04, 0x04}, // Unsupported indexed address
+        {0x90, 0x48, 0x8B, 0x04, 0x0D}, // Unsupported no-base form
     };
 
     for (const auto &invalid : invalid_memory64)

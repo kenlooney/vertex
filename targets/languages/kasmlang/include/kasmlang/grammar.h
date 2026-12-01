@@ -154,6 +154,7 @@ private:
     {
         Fixup fixup;
         std::string cpu_option;
+        std::string filename;
     };
 
     bool collect_bytes(
@@ -202,7 +203,9 @@ private:
             {
                 const auto start_offset = bytes.size();
 
-                if (instruction->name() == "jmp")
+                if (instruction->name() == "jmp" ||
+                instruction->name() == "jz" ||
+                instruction->name() == "jnz")
                 {
                     if (!collect_jump(*instruction, cpu, bytes, fixups, error))
                     {
@@ -522,13 +525,14 @@ private:
                              std::string &error)
     {
         const auto &operands = instruction.operands();
+        const bool unconditional = instruction.name() == "jmp";
         if (operands.size() != 1)
         {
             error = "Expected 'jmp label' or 'jmp near label'";
             return false;
         }
         const auto &tokens = operands.front();
-        const bool far = tokens.size() > 1 && tokens.front().text == "far";
+        const bool far = unconditional && tokens.size() > 1 && tokens.front().text == "far";
         if (far)
         {
             std::uint16_t segment = 0;
@@ -552,7 +556,7 @@ private:
 
             return true;
         }
-        const bool near = tokens.size() == 2 && tokens.front().kind == "identifier" &&
+        const bool near = unconditional && tokens.size() == 2 && tokens.front().kind == "identifier" &&
                           tokens.front().text == "near";
         if (tokens.size() != 1 && !near)
         {
@@ -568,7 +572,7 @@ private:
             return false;
         }
 
-        const char *encoder_key = near ? "jmp near" : "jmp";
+        const std::string encoder_key = near ? "jmp near" : instruction.name();
         const auto start = bytes.size();
         if (!cpu || !cpu->encoder() || !cpu->register_file() ||
             !cpu->encoder()->encode(*cpu->register_file(), encoder_key, {RelativeOperand{0}}, bytes) ||
@@ -577,8 +581,8 @@ private:
             error = "The selected CPU cannot encode a relative jump";
             return false;
         }
-        fixups.push_back({{target.text, start, bytes.size(), instruction.span(), encoder_key},
-                          std::string(cpu->configuration())});
+        fixups.push_back({{target.text, start, bytes.size(), target.span, encoder_key},
+                          std::string(cpu->configuration()), instruction.filename()});
         return true;
     }
 
@@ -588,7 +592,7 @@ private:
                                     std::vector<std::uint8_t> &bytes,
                                     std::string &error)
     {
-        for (const auto &[fixup, cpu_option] : fixups)
+        for (const auto &[fixup, cpu_option, filename] : fixups)
         {
             const auto *target = symbols.getSymbol(fixup.target);
             if (!target)

@@ -142,6 +142,66 @@ bool check_interrupts(X86Cpu &cpu)
     return true;
 }
 
+bool check_invalid_segment_moves(X86Cpu &cpu, X86Mode mode)
+{
+    const auto &registers = *cpu.register_file();
+    std::vector<std::vector<Operand>> invalid_operands = {
+        {RegisterOperand{"cs"}, RegisterOperand{"ax"}},
+        {RegisterOperand{"ds"}, RegisterOperand{"eax"}},
+        {RegisterOperand{"ds"}, RegisterOperand{"ss"}},
+        {RegisterOperand{"fs"}, RegisterOperand{"ax"}},
+        {RegisterOperand{"ax"}, RegisterOperand{"gs"}},
+        {RegisterOperand{"ds"}, MemoryOperand{"bx"}},
+    };
+    std::vector<Bytes> invalid_instructions = {
+        {0x8E}, {0x8C}, {0x66}, {0x66, 0x8C},
+        {0x8E, 0xC8}, // MOV cannot load CS.
+        {0x8E, 0x18}, // Memory operand.
+        {0x8E, 0xE0}, // FS is outside this subset.
+        {0x8E, 0xF0}, // Reserved segment code.
+    };
+    if (mode == X86Mode::Bits32)
+    {
+        invalid_instructions.push_back({0x8C, 0xC8}); // Needs 66 for AX.
+    }
+    else
+    {
+        invalid_instructions.push_back({0x66, 0x8C, 0xC8});
+    }
+    if (mode == X86Mode::Bits64)
+    {
+        invalid_operands.push_back({RegisterOperand{"ds"}, RegisterOperand{"ax"}});
+        invalid_operands.push_back({RegisterOperand{"ax"}, RegisterOperand{"cs"}});
+        invalid_instructions.push_back({0x8E, 0xD8});
+        invalid_instructions.push_back({0x8C, 0xC8});
+    }
+
+    for (const auto &operands : invalid_operands)
+    {
+        Bytes bytes{0x90};
+        if (cpu.encoder()->encode(registers, "mov", operands, bytes) || bytes != Bytes{0x90})
+        {
+            std::cerr << "Invalid segment move accepted or changed encoder output\n";
+            return false;
+        }
+    }
+    for (const auto &instruction : invalid_instructions)
+    {
+        Bytes stream{0x90};
+        stream.insert(stream.end(), instruction.begin(), instruction.end());
+        std::size_t offset = 1;
+        std::string text = "unchanged";
+        if (cpu.decoder()->decode(registers, stream, offset, text) ||
+            offset != 1 || text != "unchanged")
+        {
+            std::cerr << "Invalid segment move accepted or changed decoder state: "
+                      << hex_bytes(instruction) << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
 bool check_mov_immediates(X86Cpu &cpu, X86Mode mode)
 {
     const bool narrow = mode == X86Mode::Bits16;
@@ -988,6 +1048,7 @@ int main(int argc, char **argv)
             !rejects_near_jump(cpu, mode.limit) ||
             !check_far_jump(cpu, supports_far_jump) ||
             !check_interrupts(cpu) ||
+            !check_invalid_segment_moves(cpu, mode.mode) ||
             !check_mov_immediates(cpu, mode.mode))
         {
             std::cerr << mode.name << " codec checks failed\n";

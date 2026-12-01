@@ -679,6 +679,3 @@ targets/
 tests/          CTest-based tests
 examples/       Sample assembly input
 ```
-## Tutorial Placement
-This is the chapter I am currently on
-http://127.0.0.1:3000/chapter_62.html#62-encode-and-decode-a-64-bit-base-with-displacement

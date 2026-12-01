@@ -522,10 +522,57 @@ int main(int argc, char **argv)
 
     std::cout << "Decoded: " << decoded_text << '\n';
 
+    struct DisplacementCase
+    {
+        MemoryOperand operand;
+        Bytes expected_bytes;
+        const char *expected_text;
+    };
+    const DisplacementCase displacement_cases[] = {
+        {{"ebx", {}, 1, 4}, {0x8B, 0x43, 0x04}, "mov eax, [ebx+4]"},
+        {{"ebx", {}, 1, -4}, {0x8B, 0x43, 0xFC}, "mov eax, [ebx-4]"},
+        {{"ebx", {}, 1, 127}, {0x8B, 0x43, 0x7F}, "mov eax, [ebx+127]"},
+        {{"ebx", {}, 1, -128}, {0x8B, 0x43, 0x80}, "mov eax, [ebx-128]"},
+        {{"ebp", {}, 1, 1}, {0x8B, 0x45, 0x01}, "mov eax, [ebp+1]"},
+        {{"esp", {}, 1, 4}, {0x8B, 0x44, 0x24, 0x04}, "mov eax, [esp+4]"},
+        {{"ebx", {}, 1, 128}, {0x8B, 0x83, 0x80, 0x00, 0x00, 0x00}, "mov eax, [ebx+128]"},
+        {{"ebx", {}, 1, -129}, {0x8B, 0x83, 0x7F, 0xFF, 0xFF, 0xFF}, "mov eax, [ebx-129]"},
+        {{"ebp", {}, 1, 4660}, {0x8B, 0x85, 0x34, 0x12, 0x00, 0x00}, "mov eax, [ebp+4660]"},
+        {{"esp", {}, 1, -2147483648LL}, {0x8B, 0x84, 0x24, 0x00, 0x00, 0x00, 0x80}, "mov eax, [esp-2147483648]"},
+    };
+
+    for (const auto &test : displacement_cases)
+    {
+        Bytes bytes;
+        if (!cpu.encoder()->encode(*cpu.register_file(), "mov",
+                                   {RegisterOperand{"eax"}, test.operand}, bytes) ||
+            bytes != test.expected_bytes)
+        {
+            std::cerr << "Unexpected encoding for " << test.expected_text << '\n';
+            return 1;
+        }
+
+        decode_offset = 0;
+        decoded_text.clear();
+        if (!cpu.decoder()->decode(*cpu.register_file(), bytes, decode_offset, decoded_text) ||
+            decode_offset != bytes.size() || decoded_text != test.expected_text)
+        {
+            std::cerr << "Failed to decode " << hex_bytes(bytes)
+                      << " as " << test.expected_text << '\n';
+            return 1;
+        }
+
+        std::cout << hex_bytes(bytes) << " -> " << decoded_text << '\n';
+    }
+
     const std::vector<Bytes> invalid_memory32 = {
         {0x8B},                         // Missing ModR/M
         {0x8B, 0x45},                   // Missing [ebp] displacement
-        {0x8B, 0x45, 0x01},             // Nonzero displacement
+        {0x8B, 0x44},                   // Missing SIB for [esp+disp8]
+        {0x8B, 0x44, 0x24},             // Missing [esp+disp8] displacement
+        {0x8B, 0x44, 0x23, 0x04},       // Unsupported SIB with displacement
+        {0x8B, 0x85, 0x34, 0x12, 0x00}, // Truncated [ebp+disp32]
+        {0x8B, 0x84, 0x24, 0, 0, 0},   // Truncated [esp+disp32]
         {0x8B, 0x04},                   // Missing SIB
         {0x8B, 0x04, 0x0D},             // Unsupported no-base form
         {0x8B, 0xC0},                   // Register-only form

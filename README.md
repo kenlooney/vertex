@@ -127,12 +127,13 @@ the source register code, and its `r/m` field holds the destination code.
 The decoder uses the mode and REX.W prefix to look up both names. This form
 supports the eight registers listed above for each width.
 
-### x86 memory loads through the CPU API
+### x86 memory loads
 
-The x86 encoder and decoder support `mov` from a single-register memory
-address into a general-purpose register using opcode `8B`. These forms are
-available through the CPU API; KASM does not yet parse bracketed memory
-operands, so the examples below are not currently accepted as source code.
+OSASM assembles bracketed x86 memory loads in KASM. Use `mov register, [base]`
+in any supported mode, `[base+number]` or `[base-number]` in `code32`, and
+`[base+index*scale]` in `code32` or `code64` with supported registers.
+The KASM frontend builds a `MemoryOperand`, and the x86 encoder validates
+the mode and registers and emits opcode `8B` with its addressing bytes.
 
 | CPU mode | Destination width | Address bases | Example decoded text | Encoded bytes |
 | --- | --- | --- | --- | --- |
@@ -170,6 +171,12 @@ Nonzero displacements for indexed loads or other CPU modes, address-size
 overrides, memory stores, and extended registers `r8`–`r15` remain outside
 the supported forms. A rejected encode leaves the output unchanged, and an
 unsupported or truncated decode leaves its offset and text unchanged.
+
+Runnable sources for [16-bit](examples/memory_16.asm),
+[32-bit](examples/memory_32.asm), and [64-bit](examples/memory_64.asm) modes
+are in `examples/`. Run their assembly, disassembly, and diagnostic tests
+with `ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_memory_'`
+after building `osasm` and `osasm_x86_decode_test`.
 
 ### Repeating data and padding
 

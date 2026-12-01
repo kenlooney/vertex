@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -12,8 +13,8 @@
 #include <vector>
 
 int main(int argc, char* argv[]) {
-    if (argc != 4) {
-        std::cerr << "Usage: osasm_x86_decode_test <source> <cpu-plugin> <output>\n";
+    if (argc != 4 && argc != 5) {
+        std::cerr << "Usage: osasm_x86_decode_test <source> <cpu-plugin> <output> [memory-mode]\n";
         return 1;
     }
 
@@ -59,20 +60,45 @@ int main(int argc, char* argv[]) {
     }
     const std::vector<std::uint8_t> bytes{
         std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    const std::vector<std::uint8_t> expected_bytes{
+    std::vector<std::uint8_t> expected_bytes{
         0xB0, 0x01, 0xB1, 0x02, 0x90, 0xE9, 0x01, 0x00, 0x90, 0xEB, 0xFA, 0xE9, 0xF7, 0xFF};
+    struct ExpectedInstruction {
+        const char* text;
+        std::size_t next_offset;
+    };
+    std::vector<ExpectedInstruction> expected = {
+        {"mov al, 1", 2}, {"mov cl, 2", 4}, {"nop", 5}, {"jmp near relative 1", 8},
+        {"nop", 9}, {"jmp relative -6", 11}, {"jmp near relative -9", 14}};
+    if (argc == 5) {
+        const std::string mode = argv[4];
+        if (mode == "code16") {
+            expected_bytes = {0x8B, 0x07, 0x8B, 0x46, 0x00};
+            expected = {{"mov ax, [bx]", 2}, {"mov ax, [bp]", 5}};
+        } else if (mode == "code32") {
+            expected_bytes = {
+                0x8B, 0x43, 0x04, 0x8B, 0x43, 0xFC, 0x8B, 0x85, 0x34, 0x12, 0x00, 0x00,
+                0x8B, 0x04, 0x8B, 0x8B, 0x04, 0x24, 0xB0, 0x2A};
+            expected = {
+                {"mov eax, [ebx+4]", 3}, {"mov eax, [ebx-4]", 6},
+                {"mov eax, [ebp+4660]", 12}, {"mov eax, [ebx+ecx*4]", 15},
+                {"mov eax, [esp]", 18}, {"mov al, 42", 20}};
+        } else if (mode == "code64") {
+            expected_bytes = {0x48, 0x8B, 0x03, 0x48, 0x8B, 0x04, 0x8B, 0x8B, 0x04, 0x24};
+            expected = {{"mov rax, [rbx]", 3}, {"mov rax, [rbx+rcx*4]", 7}, {"mov eax, [rsp]", 10}};
+        } else {
+            std::cerr << "Unknown memory test mode: " << mode << '\n';
+            return 1;
+        }
+        if (!cpu->configure(mode)) {
+            std::cerr << "Could not configure decoder for " << mode << '\n';
+            return 1;
+        }
+    }
     if (input.bad() || bytes != expected_bytes) {
         std::cerr << "Unexpected machine bytes for " << source.path << '\n';
         return 1;
     }
 
-    struct ExpectedInstruction {
-        const char* text;
-        std::size_t next_offset;
-    };
-    constexpr ExpectedInstruction expected[] = {
-        {"mov al, 1", 2}, {"mov cl, 2", 4}, {"nop", 5}, {"jmp near relative 1", 8},
-        {"nop", 9}, {"jmp relative -6", 11}, {"jmp near relative -9", 14}};
     std::size_t offset = 0;
     std::string text;
     for (const auto& instruction : expected) {
@@ -81,13 +107,20 @@ int main(int argc, char* argv[]) {
             std::cerr << "Could not decode instruction at byte " << start << '\n';
             return 1;
         }
-        std::cout << text << '\n';
         if (text != instruction.text || offset != instruction.next_offset) {
             std::cerr << "At byte " << start << ", expected '" << instruction.text
                       << "' and next offset " << instruction.next_offset
                       << ", got '" << text << "' and next offset " << offset << '\n';
             return 1;
         }
+        if (argc == 5) {
+            for (auto i = start; i < offset; ++i) {
+                std::cout << std::uppercase << std::hex << std::setfill('0')
+                          << std::setw(2) << static_cast<unsigned>(bytes[i]) << ' ';
+            }
+            std::cout << std::dec << "-> ";
+        }
+        std::cout << text << '\n';
     }
 
     const auto last_text = text;

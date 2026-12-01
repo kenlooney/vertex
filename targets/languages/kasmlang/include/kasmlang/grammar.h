@@ -633,7 +633,7 @@ private:
         return true;
     }
 
-    static bool collect_instruction(const InstructionStatement &instruction,
+    bool collect_instruction(const InstructionStatement &instruction,
                                     const Cpu *cpu,
                                     std::vector<std::uint8_t> &bytes,
                                     std::string &error)
@@ -647,6 +647,7 @@ private:
         const RegisterFile &registers = *cpu->register_file();
         std::vector<Operand> operands;
         operands.reserve(instruction.operands().size());
+        std::optional<Span> memory_span;
         for (const auto &tokens : instruction.operands())
         {
             // A bare register name can also look like a suffix-style hex literal (ah, bh, ch, dh).
@@ -657,7 +658,76 @@ private:
                 operands.emplace_back(RegisterOperand{tokens.front().text});
                 continue;
             }
+            if (!tokens.empty() && tokens.front().kind == "opening_bracket")
+            {
+                memory_span = tokens.front().span;
+                if (tokens.size() == 7 &&
+                    tokens[1].kind == "identifier" &&
+                    tokens[2].kind == "punctuation" && tokens[2].text == "+" &&
+                    tokens[3].kind == "identifier" &&
+                    tokens[4].kind == "punctuation" && tokens[4].text == "*" &&
+                    tokens[5].kind == "integer" &&
+                    tokens[6].kind == "closing_bracket")
+                {
+                    std::uint64_t scale = 0;
+                    if (!parse_integer(tokens[5].text, scale) ||
+                        (scale != 1 && scale != 2 && scale != 4 && scale != 8))
+                    {
+                        error = "Memory index scale must be 1, 2, 4, or 8";
+                        set_error_location(instruction.filename(), tokens[5].span);
+                        return false;
+                    }
 
+                    operands.emplace_back(MemoryOperand{
+                        tokens[1].text, tokens[3].text, static_cast<std::uint32_t>(scale)});
+                    continue;
+                }
+                if (tokens.size() == 5 &&
+                    tokens[1].kind == "identifier" &&
+                    tokens[2].kind == "punctuation" &&
+                    (tokens[2].text == "+" || tokens[2].text == "-") &&
+                    tokens[3].kind == "integer" &&
+                    tokens[4].kind == "closing_bracket")
+                {
+                    const bool negative = tokens[2].text == "-";
+                    constexpr auto max_positive =
+                        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+                    const auto max_magnitude = negative ? max_positive + 1 : max_positive;
+
+                    std::uint64_t magnitude = 0;
+                    if (!parse_integer(tokens[3].text, magnitude) || magnitude > max_magnitude)
+                    {
+                        error = "Memory displacement is out of range";
+                        set_error_location(instruction.filename(), tokens[3].span);
+                        return false;
+                    }
+
+                    std::int64_t displacement;
+                    if (magnitude > max_positive)
+                    {
+                        displacement = std::numeric_limits<std::int64_t>::min();
+                    }
+                    else
+                    {
+                        const auto value = static_cast<std::int64_t>(magnitude);
+                        displacement = negative ? -value : value;
+                    }
+
+                    operands.emplace_back(MemoryOperand{tokens[1].text, {}, 1, displacement});
+                    continue;
+                }
+                if (tokens.size() != 3 ||
+                    tokens[1].kind != "identifier" ||
+                    tokens.back().kind != "closing_bracket")
+                {
+                    error = "Expected a memory operand of the form [base]";
+                    set_error_location(instruction.filename(), tokens[0].span);
+                    return false;
+                }
+
+                operands.emplace_back(MemoryOperand{tokens[1].text});
+                continue;
+            }
             Expression expression;
             std::uint64_t value = 0;
             if (!parse_expression(tokens, expression, error) ||
@@ -671,6 +741,10 @@ private:
         if (!cpu->encoder()->encode(registers, instruction.name(), operands, bytes))
         {
             error = "Unsupported instruction or operands: " + instruction.name();
+            if (memory_span)
+            {
+                set_error_location(instruction.filename(), *memory_span);
+            }
             return false;
         }
         return true;

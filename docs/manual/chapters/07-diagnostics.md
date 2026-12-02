@@ -14,6 +14,6 @@ For a duplicate label, check both definitions. The message points to the later o
 
 Add `--debug-map=hello.csv` to the end of the quick-start command and run it again. Open `hello.csv` in a spreadsheet or text editor.
 
-The map gives byte ranges and their source locations. Look in the `address` column for the byte offset in the binary. For the quick-start program, the row at address `2` points you to the `nop` on line 4 of `hello.asm`. Rows with kind `symbol` mark labels. For example, `start` appears at address `0`.
+The map gives byte ranges and their source locations. The `address` column reports the origin plus the byte offset in decimal. The default origin is zero. For the quick-start program, address `2` points to the `nop` on line 4 of `hello.asm`. Rows with kind `symbol` mark labels. For example, `start` appears at address `0`.
 
 The map is a separate file. Your assembled program stays in `hello.bin`.

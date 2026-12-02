@@ -66,10 +66,16 @@ bool write_debug_records(std::ostream &output, const DebugMap &map, const Source
 {
     output << "kind,address,length,name,file,line,column\n";
     std::unordered_map<std::string, Source> included_sources;
-    const auto write_record = [&](std::string_view kind, std::size_t address,
+    const auto write_record = [&](std::string_view kind, std::size_t offset,
                                   std::size_t length, std::string_view name,
                                   const std::string &filename, Span span)
     {
+        if (offset > std::numeric_limits<std::uint64_t>::max() - map.origin)
+        {
+            error = "Debug map address is out of range";
+            return false;
+        }
+        const auto address = map.origin + offset;
         const Source *source = &main_source;
         if (filename != main_source.path)
         {

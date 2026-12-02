@@ -1,0 +1,66 @@
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(output "${WORK_DIR}/output.bin")
+
+function(check_output source expected)
+  execute_process(
+    COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" ${ARGN}
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+  if(NOT "${result}" STREQUAL "0")
+    message(FATAL_ERROR "Assembly failed for ${source} (${result}): ${error}")
+  endif()
+  file(READ "${output}" actual HEX)
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "Expected ${expected}, got ${actual} for ${source}")
+  endif()
+  string(TOUPPER "${actual}" hex)
+  message(STATUS "${source} produced bytes: ${hex}")
+endfunction()
+
+set(map "${WORK_DIR}/org.csv")
+check_output("${SOURCE}" "eb010003" "--debug-map=${map}")
+file(READ "${map}" records)
+foreach(record IN ITEMS "bytes,31744,2,," "bytes,31746,1,," "bytes,31747,1,,"
+    "symbol,31744,0,start," "symbol,31747,0,done,")
+  string(FIND "${records}" "\n${record}" match)
+  if(match EQUAL -1)
+    message(FATAL_ERROR "Expected '${record}' in the origin debug map:\n${records}")
+  endif()
+endforeach()
+message(STATUS "Origin debug map:\n${records}")
+
+set(source "${WORK_DIR}/location-expressions.asm")
+file(WRITE "${source}" "format raw\norg 0x7C00\nrepeat 0x7C01 - $ db 0xAA\n"
+  "repeat 2 dw $\nrepeat 1 dw $$\ndb ($ - $$)\n")
+check_output("${source}" "aa017c037c007c07")
+
+set(source "${WORK_DIR}/default-raw.asm")
+file(WRITE "${source}" "db 0xAA\n")
+check_output("${source}" "aa")
+
+function(check_rejection assembly expected_error)
+  set(source "${WORK_DIR}/invalid.asm")
+  file(WRITE "${source}" "${assembly}\n")
+  execute_process(
+    COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+  string(FIND "${error}" "${expected_error}" match)
+  file(READ "${output}" actual HEX)
+  if(NOT "${result}" STREQUAL "1" OR match EQUAL -1 OR NOT actual STREQUAL "aa")
+    message(FATAL_ERROR "Expected '${expected_error}' and preserved output, got (${result}): ${error}")
+  endif()
+  message(STATUS "${error}")
+endfunction()
+
+set(format_error "The 'org' directive requires a preceding 'format raw'.")
+check_rejection("org 0x7C00\ndb 0xAA" ":1:1: ${format_error}")
+check_rejection("org 0x7C00\nformat raw\ndb 0xAA" ":1:1: ${format_error}")
+check_rejection("format elf\norg 0\ndb 0xAA" ":2:1: ${format_error}")
+check_rejection("format raw\norg" "Expected one origin expression")
+check_rejection("format raw\norg 1, 2" "Expected one origin expression")
+check_rejection("format raw\norg 0\norg 0x7C00" ":3:1: The 'org' directive can only be set once.")
+check_rejection("format raw\nlabel:\norg 0x7C00" "'org' must appear before any labels or emitted bytes")
+check_rejection("format raw\ndb 1\norg 0x7C00" "'org' must appear before any labels or emitted bytes")
+check_rejection("format raw\norg $" "Position tokens require an output position")
+check_rejection("format raw\norg 0xFFFFFFFFFFFFFFFF\nrepeat 2 dq $" ":3:13: Assembly address is out of range")
+check_rejection("format raw\norg 0xFFFFFFFFFFFFFFFF\ndw 1" ":3:1: Assembly address is out of range")
+check_rejection("format raw\norg 0xFFFFFFFFFFFFFFFF\ndb 1\nend:" ":4:1: Assembly address is out of range")

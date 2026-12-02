@@ -13,7 +13,8 @@ constexpr std::string_view directives[] = {
     "include",
     "code16",
     "code32",
-    "code64"
+    "code64",
+    "org"
 };
 namespace
 {

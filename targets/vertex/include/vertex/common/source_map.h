@@ -15,6 +15,7 @@
  */
 
 #pragma once
+#include <cstdint>
 #include <string>
 #include "vertex/common/span.h"
 #include <vector>
@@ -32,4 +33,5 @@ struct DebugMap
 {
     std::vector<DebugByteRange> byte_ranges;
     std::vector<Symbol> symbols;
+    std::uint64_t origin = 0;
 };

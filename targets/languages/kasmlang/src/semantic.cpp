@@ -2,6 +2,7 @@
 #include "kasmlang/parser.h"
 #include "kasmlang/statements/statements.h"
 #include "utils/integer.h"
+#include <algorithm>
 
 bool KasmSemanticAnalyzer::analyze(
     const std::vector<std::unique_ptr<Statement>> &statements,
@@ -162,20 +163,28 @@ bool KasmSemanticAnalyzer::analyze(
                 }
 
                 const auto &tokens = operands.front();
-                const auto data = tokens.end() - 2;
-                if (data->kind != "directive" ||
-                    (data->text != "db" && data->text != "dw" &&
-                     data->text != "dd" && data->text != "dq"))
+
+                auto data = std::find_if(tokens.begin(), tokens.end(), [](const Token &token)
+                                         { return token.kind == "directive" &&
+                                                  (token.text == "db" || token.text == "dw" ||
+                                                   token.text == "dd" || token.text == "dq"); });
+
+                if (data == tokens.end() || data == tokens.begin() ||
+                    data + 1 == tokens.end())
                 {
-                    error = "Expected a data directive in 'repeat'";
+                    error = "Expected 'repeat <count> <data directive> <value>'";
                     return false;
                 }
 
                 const std::vector<Token> count_tokens(tokens.begin(), data);
-                Expression expression;
+                const std::vector<Token> value_tokens(data + 1, tokens.end());
+
+                Expression count_expression;
+                Expression value_expression;
                 std::optional<Span> error_span;
 
-                if (!parse_expression(count_tokens, expression, error, &error_span))
+                if (!parse_expression(count_tokens, count_expression, error, &error_span) ||
+                    !parse_expression(value_tokens, value_expression, error, &error_span))
                 {
                     if (error_span)
                     {

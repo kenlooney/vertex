@@ -200,13 +200,15 @@ after building `osasm` and `osasm_x86_decode_test`.
 
 ### Repeating data and padding
 
-`repeat <count> <data directive> <value>` repeats a single `db`, `dw`, `dd`,
-or `dq` value. The count can be an integer literal or an arithmetic expression.
-The collector evaluates it once before emitting any copies. A count of zero emits
-zero bytes. Each copy uses the full width and byte order of the data directive.
-For example, `repeat 2 dw 0x1234` emits `34 12 34 12` with the x86 plugin.
+`repeat <count> <data directive> <value>` emits a `db`, `dw`, `dd`, or `dq`
+value for each repetition. Both the count and value can be arithmetic
+expressions. The collector evaluates the count once and the value at each
+entry's output position. A count of zero validates the value and emits zero
+bytes. Each entry must fit the directive's width and uses the CPU's byte order.
+For example, with the x86 plugin, `repeat 2 dw 0x1234` emits `34 12 34 12`.
+At offset zero, `repeat 2 dd ($ + 3)` emits `03 00 00 00 07 00 00 00`.
 
-In a repeat count, `$` is the current output byte offset and `$$` is the
+In a repeat expression, `$` is the current output byte offset and `$$` is the
 start of the current section. Vertex's raw output uses one section starting at
 offset zero. To pad to a section-relative position, subtract `($ - $$)` from
 the desired offset.

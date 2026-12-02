@@ -122,3 +122,10 @@ add_test(NAME osasm_code_modes_errors_test COMMAND ${CMAKE_COMMAND}
   "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
   "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/code_modes_errors/$<CONFIG>"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_code_modes_errors_test.cmake")
+
+add_test(NAME osasm_org_test COMMAND ${CMAKE_COMMAND}
+  "-DOSASM=$<TARGET_FILE:osasm>"
+  "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
+  "-DSOURCE=${EXAMPLES_DIR}/org.asm"
+  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/org/$<CONFIG>"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_org_test.cmake")

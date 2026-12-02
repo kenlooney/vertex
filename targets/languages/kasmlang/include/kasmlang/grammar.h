@@ -175,11 +175,26 @@ private:
 
         std::vector<std::uint8_t> bytes;
         std::vector<DebugByteRange> debug_ranges;
+        std::uint64_t origin = 0;
+        const auto check_address = [&](std::size_t offset, const NamedStatement &statement, Span span)
+        {
+            if (offset <= std::numeric_limits<std::uint64_t>::max() - origin)
+            {
+                return true;
+            }
+            error = "Assembly address is out of range";
+            set_error_location(statement.filename(), span);
+            return false;
+        };
 
         for (const auto &statement : statements)
         {
             if (const auto *label = dynamic_cast<const LabelStatement *>(statement.get()))
             {
+                if (!check_address(bytes.size(), *label, label->span()))
+                {
+                    return false;
+                }
                 if (!symbols.addSymbol({SymbolType::Label, label->name(), bytes.size(), label->filename(), label->span()}))
                 {
                     const Symbol *duplicate = symbols.getSymbol(label->name());
@@ -216,12 +231,19 @@ private:
                 {
                     return false;
                 }
-                if (debug_map && bytes.size() > start_offset)
+                if (bytes.size() > start_offset)
                 {
-                    debug_ranges.push_back({start_offset,
-                                            bytes.size() - start_offset,
-                                            instruction->filename(),
-                                            instruction->span()});
+                    if (!check_address(bytes.size() - 1, *instruction, instruction->span()))
+                    {
+                        return false;
+                    }
+                    if (debug_map)
+                    {
+                        debug_ranges.push_back({start_offset,
+                                                bytes.size() - start_offset,
+                                                instruction->filename(),
+                                                instruction->span()});
+                    }
                 }
                 continue;
             }
@@ -238,10 +260,32 @@ private:
                                directive->name() != "include" &&
                                directive->name() != "code16" &&
                                directive->name() != "code32" &&
-                               directive->name() != "code64"))
+                               directive->name() != "code64" &&
+                               directive->name() != "org"))
             {
                 error = "Unsupported statement for byte collection";
                 return false;
+            }
+            if (directive->name() == "org")
+            {
+                if (!bytes.empty() || !symbols.getSymbols().empty())
+                {
+                    error = "'org' must appear before any labels or emitted bytes";
+                    set_error_location(directive->filename(), directive->span());
+                    return false;
+                }
+
+                const auto &tokens = directive->operands().front();
+                Expression expression;
+                std::optional<Span> error_span;
+                if (!parse_expression(tokens, expression, error, &error_span) ||
+                    !evaluate(expression, expression.root, origin, error, nullptr, &error_span))
+                {
+                    set_error_location(directive->filename(),
+                                       error_span.value_or(directive->span()));
+                    return false;
+                }
+                continue;
             }
 
             if (directive->name() == "code16" || directive->name() == "code32" || directive->name() == "code64")
@@ -293,7 +337,12 @@ private:
 
                     Expression expression;
                     std::uint64_t repeat_count = 0;
-                    const ExpressionPosition position{bytes.size(), 0};
+                    if (!check_address(bytes.size(), *directive, directive->span()))
+                    {
+                        return false;
+                    }
+                    const ExpressionPosition position{origin + bytes.size(), origin};
+
                     std::optional<Span> error_span;
 
                     if (!parse_expression(count_tokens, expression, error, &error_span) ||
@@ -305,9 +354,9 @@ private:
                         }
                         return false;
                     }
-                    const std::size_t width = data_directive == "db" ? 1 :
-                                              data_directive == "dw" ? 2 :
-                                              data_directive == "dd" ? 4 : 8;
+                    const std::size_t width = data_directive == "db" ? 1 : data_directive == "dw" ? 2
+                                                                       : data_directive == "dd"   ? 4
+                                                                                                  : 8;
                     Expression value_expression;
                     if (!parse_expression(value_tokens, value_expression, error, &error_span))
                     {
@@ -319,7 +368,12 @@ private:
                     std::uint64_t remaining = repeat_count;
                     do
                     {
-                        const ExpressionPosition value_position{bytes.size(), 0};
+                        if (!check_address(bytes.size(), *directive, value_tokens.front().span))
+                        {
+                            return false;
+                        }
+                        const ExpressionPosition value_position{origin + bytes.size(), origin};
+
                         std::uint64_t value = 0;
                         if (!evaluate(value_expression, value_expression.root, value, error,
                                       &value_position, &error_span))
@@ -343,7 +397,8 @@ private:
                         for (std::size_t byte = 0; byte < width; ++byte)
                         {
                             const auto index = endianness == Endianness::Little
-                                ? byte : width - 1 - byte;
+                                                   ? byte
+                                                   : width - 1 - byte;
                             bytes.push_back(static_cast<std::uint8_t>(value >> (index * 8)));
                         }
                         --remaining;
@@ -430,13 +485,32 @@ private:
                 }
                 else if (directive->name() == "db")
                 {
-                    std::uint8_t byte = 0;
-                    if (!parse_byte(operand.front().text, byte))
+                    Expression expression;
+                    std::optional<Span> error_span;
+                    std::uint64_t value = 0;
+
+                    if (!check_address(bytes.size(), *directive, operand.front().span))
                     {
-                        error = "Invalid byte value: " + operand.front().text;
                         return false;
                     }
-                    bytes.push_back(byte);
+
+                    const ExpressionPosition position{origin + bytes.size(), origin};
+                    if (!parse_expression(operand, expression, error, &error_span) ||
+                        !evaluate(expression, expression.root, value, error, &position, &error_span))
+                    {
+                        set_error_location(directive->filename(),
+                                           error_span.value_or(operand.front().span));
+                        return false;
+                    }
+
+                    if (value > std::numeric_limits<std::uint8_t>::max())
+                    {
+                        error = "Byte expression is out of range";
+                        set_error_location(directive->filename(), operand.front().span);
+                        return false;
+                    }
+
+                    bytes.push_back(static_cast<std::uint8_t>(value));
                 }
                 else if (directive->name() == "format")
                 {
@@ -451,12 +525,19 @@ private:
                     std::cout << "Output Format: " << format << std::endl;
                 }
             }
-            if (debug_map && bytes.size() > start_offset)
+            if (bytes.size() > start_offset)
             {
-                debug_ranges.push_back({start_offset,
-                                        bytes.size() - start_offset,
-                                        directive->filename(),
-                                        directive->span()});
+                if (!check_address(bytes.size() - 1, *directive, directive->span()))
+                {
+                    return false;
+                }
+                if (debug_map)
+                {
+                    debug_ranges.push_back({start_offset,
+                                            bytes.size() - start_offset,
+                                            directive->filename(),
+                                            directive->span()});
+                }
             }
         }
 
@@ -469,6 +550,7 @@ private:
         {
             debug_map->byte_ranges = std::move(debug_ranges);
             debug_map->symbols = symbols.getSymbols();
+            debug_map->origin = origin;
         }
 
         output = std::move(bytes);

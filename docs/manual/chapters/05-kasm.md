@@ -18,7 +18,9 @@ done:
 
 Use `db` for bytes, `dw` for two-byte values, `dd` for four-byte values, and `dq` for eight-byte values. Separate multiple values with commas. For example, `db 1, 2, 3` adds three bytes. Use `repeat 4 db 0` to add four zero bytes.
 
-You can write values in decimal or use a prefix such as `0x` for hexadecimal. Instruction values and repeat counts can also use arithmetic, as in `mov al, 6 * 7` or `int 0x7F + 1`.
+You can write values in decimal or use a prefix such as `0x` for hexadecimal. Instruction values, repeat counts, and repeated values can use arithmetic.
+
+In a `repeat` value, `$` is the byte offset where the next entry will be written. For example, `repeat 3 db ($ + 1)` at the start of a file writes `01 02 03`.
 
 ## Use another source file
 

@@ -204,8 +204,8 @@ private:
                 const auto start_offset = bytes.size();
 
                 if (instruction->name() == "jmp" ||
-                instruction->name() == "jz" ||
-                instruction->name() == "jnz")
+                    instruction->name() == "jz" ||
+                    instruction->name() == "jnz")
                 {
                     if (!collect_jump(*instruction, cpu, bytes, fixups, error))
                     {
@@ -274,15 +274,23 @@ private:
                 }
                 if (directive->name() == "repeat")
                 {
-                    if (operand.size() < 3 || (operand.end() - 2)->kind != "directive")
+                    const auto data = std::find_if(
+                        operand.begin(), operand.end(), [](const Token &token)
+                        { return token.kind == "directive" &&
+                                 (token.text == "db" || token.text == "dw" ||
+                                  token.text == "dd" || token.text == "dq"); });
+
+                    if (data == operand.end() || data == operand.begin() ||
+                        data + 1 == operand.end())
                     {
                         error = "Expected 'repeat <count> <data directive> <value>'";
                         return false;
                     }
-                    const auto data = operand.end() - 2;
+
                     const auto &data_directive = data->text;
-                    const auto &value_text = operand.back().text;
                     const std::vector<Token> count_tokens(operand.begin(), data);
+                    const std::vector<Token> value_tokens(data + 1, operand.end());
+
                     Expression expression;
                     std::uint64_t repeat_count = 0;
                     const ExpressionPosition position{bytes.size(), 0};
@@ -297,100 +305,49 @@ private:
                         }
                         return false;
                     }
-                    if (data_directive == "db")
+                    const std::size_t width = data_directive == "db" ? 1 :
+                                              data_directive == "dw" ? 2 :
+                                              data_directive == "dd" ? 4 : 8;
+                    Expression value_expression;
+                    if (!parse_expression(value_tokens, value_expression, error, &error_span))
                     {
-                        std::uint8_t value = 0;
-                        if (!parse_byte(value_text, value))
-                        {
-                            error = "Invalid byte value: " + value_text;
-                            return false;
-                        }
-                        for (std::uint64_t i = 0; i < repeat_count; ++i)
-                            bytes.push_back(value);
-                    }
-                    else if (data_directive == "dw")
-                    {
-                        std::uint16_t value = 0;
-                        if (!parse_word(value_text, value))
-                        {
-                            error = "Invalid word value: " + value_text;
-                            return false;
-                        }
-                        for (std::uint64_t i = 0; i < repeat_count; ++i)
-                        {
-                            if (endianness == Endianness::Little)
-                            {
-                                bytes.push_back(static_cast<std::uint8_t>(value & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-                            }
-                            else
-                            {
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>(value & 0xFF));
-                            }
-                        }
-                    }
-                    else if (data_directive == "dd")
-                    {
-                        std::uint32_t value = 0;
-                        if (!parse_dword(value_text, value))
-                        {
-                            error = "Invalid dword value: " + value_text;
-                            return false;
-                        }
-                        for (std::uint64_t i = 0; i < repeat_count; ++i)
-                        {
-                            if (endianness == Endianness::Little)
-                            {
-                                bytes.push_back(static_cast<std::uint8_t>(value & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 16) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFF));
-                            }
-                            else
-                            {
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 16) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>(value & 0xFF));
-                            }
-                        }
+                        set_error_location(directive->filename(),
+                                           error_span.value_or(value_tokens.front().span));
+                        return false;
                     }
 
-                    else if (data_directive == "dq")
+                    std::uint64_t remaining = repeat_count;
+                    do
                     {
+                        const ExpressionPosition value_position{bytes.size(), 0};
                         std::uint64_t value = 0;
-                        if (!parse_qword(value_text, value))
+                        if (!evaluate(value_expression, value_expression.root, value, error,
+                                      &value_position, &error_span))
                         {
-                            error = "Invalid qword value: " + value_text;
+                            set_error_location(directive->filename(),
+                                               error_span.value_or(value_tokens.front().span));
                             return false;
                         }
-                        for (std::uint64_t i = 0; i < repeat_count; ++i)
+                        if (width < sizeof(value) && (value >> (width * 8)) != 0)
                         {
-                            if (endianness == Endianness::Little)
-                            {
-                                bytes.push_back(static_cast<std::uint8_t>(value & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 16) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 32) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 40) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 48) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 56) & 0xFF));
-                            }
-                            else
-                            {
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 56) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 48) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 40) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 32) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 16) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
-                                bytes.push_back(static_cast<std::uint8_t>(value & 0xFF));
-                            }
+                            error = "Repeated value is out of range for " + data_directive;
+                            set_error_location(directive->filename(), value_tokens.front().span);
+                            return false;
                         }
-                    }
+
+                        // Validate the initializer even when the count is zero.
+                        if (remaining == 0)
+                        {
+                            break;
+                        }
+                        for (std::size_t byte = 0; byte < width; ++byte)
+                        {
+                            const auto index = endianness == Endianness::Little
+                                ? byte : width - 1 - byte;
+                            bytes.push_back(static_cast<std::uint8_t>(value >> (index * 8)));
+                        }
+                        --remaining;
+                    } while (remaining != 0);
 
                     continue;
                 }
@@ -582,15 +539,16 @@ private:
             return false;
         }
         fixups.push_back({{target.text, start, bytes.size(), target.span, encoder_key},
-                          std::string(cpu->configuration()), instruction.filename()});
+                          std::string(cpu->configuration()),
+                          instruction.filename()});
         return true;
     }
 
     bool resolve_jump_fixups(const std::vector<JumpFixup> &fixups,
-                                    const SymbolTable &symbols,
-                                    Cpu &cpu,
-                                    std::vector<std::uint8_t> &bytes,
-                                    std::string &error)
+                             const SymbolTable &symbols,
+                             Cpu &cpu,
+                             std::vector<std::uint8_t> &bytes,
+                             std::string &error)
     {
         for (const auto &[fixup, cpu_option, filename] : fixups)
         {
@@ -643,9 +601,9 @@ private:
     }
 
     bool collect_instruction(const InstructionStatement &instruction,
-                                    const Cpu *cpu,
-                                    std::vector<std::uint8_t> &bytes,
-                                    std::string &error)
+                             const Cpu *cpu,
+                             std::vector<std::uint8_t> &bytes,
+                             std::string &error)
     {
         if (!cpu || !cpu->encoder() || !cpu->register_file())
         {

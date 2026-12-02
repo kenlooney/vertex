@@ -208,10 +208,10 @@ bytes. Each entry must fit the directive's width and uses the CPU's byte order.
 For example, with the x86 plugin, `repeat 2 dw 0x1234` emits `34 12 34 12`.
 At offset zero, `repeat 2 dd ($ + 3)` emits `03 00 00 00 07 00 00 00`.
 
-In a repeat expression, `$` is the current output byte offset and `$$` is the
-start of the current section. Vertex's raw output uses one section starting at
-offset zero. To pad to a section-relative position, subtract `($ - $$)` from
-the desired offset.
+In a `db` or `repeat` expression, `$` is the current assembly address and
+`$$` is the origin. With the default origin of zero, `$` equals the output
+byte offset. To pad to a section-relative position, subtract `($ - $$)`
+from the desired offset.
 
 ```asm
 db 0xAA
@@ -286,14 +286,15 @@ alongside the assembled binary. For example, from the repository root:
 .\bin\Debug\osasm.exe -i examples/debug_map.asm -o build/windows-debug/debug-map.bin .\bin\Debug\x86_cpu.dll --debug-map=build/windows-debug/debug-map.csv
 ```
 
-The CSV header is `kind,address,length,name,file,line,column`. Addresses are
-zero-based byte offsets in the binary. Source lines and columns start at one.
+The CSV header is `kind,address,length,name,file,line,column`. Each address is
+the origin plus its zero-based byte offset. Source lines and columns start at
+one.
 
 - A `bytes` row describes one instruction or data directive that emitted
   bytes. Its `name` field is empty. Jump fixups patch the bytes inside the
   recorded range.
-- A `symbol` row names a label at its output offset and gives its definition
-  location with length zero. Multiple labels can share the same offset.
+- A `symbol` row names a label at its assembly address and gives its definition
+  location with length zero. Multiple labels can share the same address.
 
 The map uses the original source paths, including paths from included files.
 CSV quoting keeps filenames containing commas in one field. Use a map path
@@ -440,6 +441,15 @@ The assembler defaults to `raw` when no format is specified and accepts
 output file. Its options API also accepts a `format` setting; an empty setting
 or a conflict with the source request is rejected. The CLI does not yet expose
 a format argument.
+
+A source file that uses `org` must declare `format raw` before `org`. The
+`org` directive accepts one constant expression and must precede labels and
+emitted bytes. It sets the assembly address of file byte zero without emitting
+padding. Label offsets and fixup patch positions remain file-relative, so
+jumps within the image keep the same displacement.
+
+[examples/org.asm](examples/org.asm) produces `EB 01 00 03` and reports
+`start` at `0x7C00` and `done` at `0x7C03` in the debug map.
 
 An output-format plugin system is a longer-term design goal, separate from CPU
 and grammar plugins:
@@ -642,7 +652,7 @@ class, a registration macro, and a loader.
 | --- | --- | --- | --- | ---: |
 | CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 10 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
-| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 7 |
+| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 8 |
 
 For example, a CPU plugin implements its register file, declares its default data
 endianness, and implements `reset()`:
@@ -693,10 +703,11 @@ the encoder interface. CPU ABI **10** extends it with an optional index and
 scale. Rebuild CPU plugins against the updated headers.
 
 Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
-`Grammar::collect_bytes()` overload. The map returns emitted byte ranges
-and label definitions after successful collection. Rebuild CPU and grammar
-plugins against the current headers. The loaders reject plugins with
-mismatched ABI versions.
+`Grammar::collect_bytes()` overload. Grammar ABI **8** adds the origin to
+`DebugMap`. The map returns file-relative byte ranges and label definitions
+along with the origin after successful collection. Rebuild grammar plugins
+against the current headers. The loaders reject plugins with mismatched ABI
+versions.
 
 ## Repository layout
 

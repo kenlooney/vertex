@@ -14,12 +14,37 @@ bool KasmSemanticAnalyzer::analyze(
     error_span_ = {};
 
     bool has_format_been_set = false;
-
+    bool has_org_been_set = false;
     for (const auto &stmt : statements)
     {
         if (const auto *dirStmt =
                 dynamic_cast<const DirectiveStatement *>(stmt.get()))
         {
+
+            if (dirStmt->name() == "org")
+            {
+                const auto &operands = dirStmt->operands();
+                if (has_org_been_set)
+                {
+                    error = "The 'org' directive can only be set once.";
+                }
+                else if (format_ != "raw")
+                {
+                    error = "The 'org' directive requires a preceding 'format raw'.";
+                }
+                else if (operands.size() != 1 || operands.front().empty())
+                {
+                    error = "Expected one origin expression after 'org'";
+                }
+                else
+                {
+                    has_org_been_set = true;
+                    continue;
+                }
+                error_filename_ = dirStmt->filename();
+                error_span_ = dirStmt->span();
+                return false;
+            }
             if (dirStmt->name() == "code16" || dirStmt->name() == "code32" || dirStmt->name() == "code64")
             {
                 if (!dirStmt->operands().empty())
@@ -40,8 +65,15 @@ bool KasmSemanticAnalyzer::analyze(
                 {
                     if (operand.size() != 1 || operand.front().kind != "integer")
                     {
-                        error = "The 'db' directive expects integer byte operands.";
-                        return false;
+                        Expression expression;
+                        std::optional<Span> error_span;
+                        if (!parse_expression(operand, expression, error, &error_span))
+                        {
+                            error_filename_ = dirStmt->filename();
+                            error_span_ = error_span.value_or(dirStmt->span());
+                            return false;
+                        }
+                        continue;
                     }
 
                     std::uint8_t value;

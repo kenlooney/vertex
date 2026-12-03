@@ -140,6 +140,20 @@ enum class X86Mode
     Bits64
 };
 
+constexpr std::size_t stack_register_width(X86Mode mode)
+{
+    switch (mode)
+    {
+    case X86Mode::Bits16:
+        return 16;
+    case X86Mode::Bits32:
+        return 32;
+    case X86Mode::Bits64:
+        return 64;
+    }
+    return 0;
+}
+
 constexpr std::size_t near_displacement_size(X86Mode mode)
 {
     switch (mode)
@@ -177,6 +191,10 @@ public:
         if ((opcode & 0xF8) == 0xB8) // MOV reg16/32, immediate
         {
             return decode_mov_b8(registers, bytes, offset, text);
+        }
+        if ((opcode & 0xF0) == 0x50)
+        {
+            return decode_stack_register(registers, bytes, offset, text);
         }
 
         switch (opcode)
@@ -295,6 +313,8 @@ public:
             return decode_iret(registers, bytes, offset, text);
         case 0xCC:
             return decode_int3(registers, bytes, offset, text);
+        case 0x6A:
+            return decode_push_imm8(bytes, offset, text);
 
         default:
             return false;
@@ -333,8 +353,43 @@ private:
         offset += 3 + width;
         return true;
     }
+    bool decode_stack_register(const RegisterFile &registers,
+                               const std::vector<std::uint8_t> &bytes,
+                               std::size_t &offset, std::string &text)
+    {
+        const auto opcode = bytes[offset];
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!file)
+        {
+            return false;
+        }
 
-    bool decode_ud2(const RegisterFile &registers,
+        const auto *reg = file->getRegisterByCode(
+            opcode & 0x07, stack_register_width(selected_mode));
+        if (!reg)
+        {
+            return false;
+        }
+
+        const bool is_pop = (opcode & 0x08) != 0;
+        text = std::string(is_pop ? "pop " : "push ") + reg->getName();
+        ++offset;
+        return true;
+    }
+    bool decode_push_imm8(const std::vector<std::uint8_t> &bytes,
+                          std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 2 || bytes[offset + 1] > 127)
+        {
+            return false;
+        }
+
+        text = "push " + std::to_string(bytes[offset + 1]);
+        offset += 2;
+        return true;
+    }
+
+       bool decode_ud2(const RegisterFile &registers,
                     const std::vector<std::uint8_t> &bytes,
                     std::size_t &offset, std::string &text)
     {
@@ -1581,6 +1636,80 @@ private:
         return true;
     }
     //---- Push/Pop Instructions ----
+    bool encode_push(const RegisterFile &registers,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 1)
+        {
+            return false;
+        }
+        if (const auto *immediate = std::get_if<ImmediateOperand>(&operands.front()))
+        {
+            if (immediate->value > 127)
+            {
+                return false;
+            }
+
+            bytes.insert(bytes.end(), {0x6A, static_cast<std::uint8_t>(immediate->value)});
+            return true;
+        }
+
+        const X86RegisterFile *x86_regs =
+            dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!x86_regs)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands.front());
+        if (!reg)
+        {
+            return false;
+        }
+
+        const auto *x86_reg = dynamic_cast<const X86Register *>(
+            x86_regs->getRegisterByName(reg->name));
+        if (!x86_reg || x86_reg->getWidth() != stack_register_width(selected_mode))
+        {
+            return false;
+        }
+
+        bytes.push_back(static_cast<std::uint8_t>(0x50 + x86_reg->group_code()));
+        return true;
+    }
+    bool encode_pop(const RegisterFile &registers,
+                    const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 1)
+        {
+            return false;
+        }
+
+        const X86RegisterFile *x86_regs =
+            dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!x86_regs)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands.front());
+        if (!reg)
+        {
+            return false;
+        }
+
+        const auto *x86_reg = dynamic_cast<const X86Register *>(
+            x86_regs->getRegisterByName(reg->name));
+        if (!x86_reg || x86_reg->getWidth() != stack_register_width(selected_mode))
+        {
+            return false;
+        }
+
+        bytes.push_back(static_cast<std::uint8_t>(0x58 + x86_reg->group_code()));
+        return true;
+    }
     bool encode_pushad(const RegisterFile &,
                        const std::vector<Operand> &operands,
                        std::vector<std::uint8_t> &bytes)
@@ -1686,7 +1815,9 @@ private:
         {"ret", &X86Encoder::encode_ret},
         {"iret", &X86Encoder::encode_iret},
         {"int3", &X86Encoder::encode_int3},
-        {"ud2", &X86Encoder::encode_ud2}};
+        {"ud2", &X86Encoder::encode_ud2},
+        {"push", &X86Encoder::encode_push},
+        {"pop", &X86Encoder::encode_pop}};
 };
 class X86Cpu : public Cpu
 {

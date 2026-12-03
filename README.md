@@ -485,9 +485,22 @@ on port `0xF4` closes QEMU with status `33`.
 
 The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including the
 resolved descriptor addresses, vector 3 and vector 6 gates, and `55 AA` boot
-signature. To exercise vector 6, replace the `int 3` line in a copy with
-`ud2` (`0F 0B`), then assemble and boot it. The invalid-opcode handler
-prints `U` and exits through the same QEMU device.
+signature.
+
+[os32_invalid_opcode.asm](examples/os32_invalid_opcode.asm) and
+[os32_general_protection.asm](examples/os32_general_protection.asm) share
+their boot setup and common handler through includes in `examples/lib`.
+The vector 6 stub pushes a zero error code and vector number before entering
+the common handler. The vector 13 stub pushes the vector number over the
+error code supplied by the CPU. The common handler reads the vector from
+`[esp]`. With `-debugcon file:os32.log` in the QEMU command, the two images
+produce `55 06 45` and `47 0D 45`, respectively, and exit with status `33`.
+CTest checks the image layout for both examples and adds boot checks when
+`qemu-system-i386` is available at CMake configure time.
+
+The x86 plugin encodes and decodes register `push` and `pop` for the eight
+legacy general-purpose registers at the active mode's stack operand width
+(16, 32, or 64 bits). It also supports `push` immediates from 0 to 127.
 
 An output-format plugin system is a longer-term design goal, separate from CPU
 and grammar plugins:

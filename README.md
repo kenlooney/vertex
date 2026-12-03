@@ -484,7 +484,10 @@ after `int 3` prints `R` once `iret` returns control. The debug-exit device
 on port `0xF4` closes QEMU with status `33`.
 
 The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including the
-resolved descriptor addresses, vector 3 gate, and `55 AA` boot signature.
+resolved descriptor addresses, vector 3 and vector 6 gates, and `55 AA` boot
+signature. To exercise vector 6, replace the `int 3` line in a copy with
+`ud2` (`0F 0B`), then assemble and boot it. The invalid-opcode handler
+prints `U` and exits through the same QEMU device.
 
 An output-format plugin system is a longer-term design goal, separate from CPU
 and grammar plugins:

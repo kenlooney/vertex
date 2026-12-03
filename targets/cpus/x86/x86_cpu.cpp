@@ -258,6 +258,10 @@ public:
         case 0xF4: // HLT opcode
             return decode_hlt(registers, bytes, offset, text);
         case 0x0F:
+            if (bytes.size() - offset >= 2 && bytes[offset + 1] == 0x0B)
+            {
+                return decode_ud2(registers, bytes, offset, text);
+            }
             if (bytes.size() - offset < 3 || bytes[offset + 1] != 0x01)
             {
                 return false;
@@ -327,6 +331,20 @@ private:
         const char *mnemonic = modrm & 0x08 ? "lidt" : "lgdt";
         text = std::string(mnemonic) + " [" + std::to_string(address) + "]";
         offset += 3 + width;
+        return true;
+    }
+
+    bool decode_ud2(const RegisterFile &registers,
+                    const std::vector<std::uint8_t> &bytes,
+                    std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 2 || bytes[offset] != 0x0F || bytes[offset + 1] != 0x0B)
+        {
+            return false;
+        }
+
+        text = "ud2";
+        offset += 2;
         return true;
     }
 
@@ -1625,6 +1643,19 @@ private:
         bytes.push_back(0xCC);
         return true;
     }
+    bool encode_ud2(const RegisterFile &,
+                    const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+        if (!operands.empty())
+        {
+            return false;
+        }
+
+        bytes.push_back(0x0F);
+        bytes.push_back(0x0B);
+        return true;
+    }
 
     struct InstructionEncoding
     {
@@ -1654,7 +1685,8 @@ private:
         {"popad", &X86Encoder::encode_popad},
         {"ret", &X86Encoder::encode_ret},
         {"iret", &X86Encoder::encode_iret},
-        {"int3", &X86Encoder::encode_int3}};
+        {"int3", &X86Encoder::encode_int3},
+        {"ud2", &X86Encoder::encode_ud2}};
 };
 class X86Cpu : public Cpu
 {

@@ -35,6 +35,7 @@ int 3
 boot_returned:
 mov al, 0x52
 out 0xe9, al
+boot_exit:
 mov al, 0x10
 out 0xf4, al
 boot_halt:
@@ -51,6 +52,11 @@ handler_halt:
 hlt
 jmp handler_halt
 
+invalid_opcode_handler:
+mov al, 0x55
+out 0xe9, al
+jmp boot_exit
+
 idt_start:
 repeat 3 dq 0
 idt_vector_3:
@@ -59,9 +65,16 @@ dw 0x08
 db 0
 db 0x8e
 dw 0
+repeat 2 dq 0
+idt_vector_6:
+dw invalid_opcode_handler
+dw 0x08
+db 0
+db 0x8e
+dw 0
 idt_end:
 idtr:
-dw 31
+dw 55
 dd idt_start
 
 repeat 510-($-$$) db 0

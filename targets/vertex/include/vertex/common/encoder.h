@@ -51,7 +51,12 @@ struct FarOperand
     std::uint16_t offset;
 };
 
-using Operand = std::variant<RegisterOperand, ImmediateOperand, RelativeOperand, FarOperand, MemoryOperand>;
+struct AbsoluteMemoryOperand
+{
+    std::uint64_t address;
+};
+
+using Operand = std::variant<RegisterOperand, ImmediateOperand, RelativeOperand, FarOperand, MemoryOperand, AbsoluteMemoryOperand>;
 
 class Encoder
 {

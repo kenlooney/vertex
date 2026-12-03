@@ -129,3 +129,10 @@ add_test(NAME osasm_org_test COMMAND ${CMAKE_COMMAND}
   "-DSOURCE=${EXAMPLES_DIR}/org.asm"
   "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/org/$<CONFIG>"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_org_test.cmake")
+
+add_test(NAME osasm_absolute_fixups_test COMMAND ${CMAKE_COMMAND}
+  "-DOSASM=$<TARGET_FILE:osasm>"
+  "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
+  "-DSOURCE=${EXAMPLES_DIR}/os32.asm"
+  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/absolute_fixups/$<CONFIG>"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_absolute_fixups_test.cmake")

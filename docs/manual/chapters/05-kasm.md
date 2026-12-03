@@ -26,6 +26,8 @@ In a `db` or `repeat` expression, `$` is the current assembly address and `$$` i
 
 Use `org 0x7C00` when the first byte will be loaded at address `0x7C00`. Put `format raw` above it, and place `org` before labels and any lines that emit bytes. The output file starts with your first emitted byte. For a runnable example, see `examples/org.asm`.
 
+Use a label wherever one of the supported forms needs its absolute address, even before defining it. For example, `dd gdt_start` writes the address of `gdt_start` as four bytes. You can also use labels with `lgdt [label]` or `lidt [label]` in `code16` and `code32`, and with `jmp far 0x08:label` in `code16`. The boot sector in `examples/os32.asm` uses these forms to enter 32-bit protected mode.
+
 ## Use another source file
 
 Write `include "lib/startup.inc"` to assemble that file's contents at the include line. OSASM looks for a relative path beside the main source file. Keep included files one level deep.

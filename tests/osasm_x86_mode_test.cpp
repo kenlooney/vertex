@@ -78,7 +78,7 @@ bool check_far_jump(X86Cpu &cpu, bool supported)
 bool check_interrupts(X86Cpu &cpu)
 {
     const auto &registers = *cpu.register_file();
-    for (const std::uint64_t number : {0ULL, 128ULL, 255ULL})
+    for (const std::uint64_t number : {0ULL, 3ULL, 128ULL, 255ULL})
     {
         Bytes bytes{0x90};
         const Bytes expected{0x90, 0xCD, static_cast<std::uint8_t>(number)};
@@ -125,12 +125,27 @@ bool check_interrupts(X86Cpu &cpu)
         return false;
     }
 
+    const Bytes breakpoint{0x90, 0xCC};
+    if (!cpu.decoder()->decode(registers, breakpoint, offset, text) ||
+        offset != breakpoint.size() || text != "int3")
+    {
+        std::cerr << "Failed to decode the one-byte breakpoint\n";
+        return false;
+    }
+    Bytes rejected{0x90};
+    if (cpu.encoder()->encode(registers, "int3", {ImmediateOperand{3}}, rejected) ||
+        rejected != Bytes{0x90})
+    {
+        std::cerr << "INT3 accepted an operand or changed the output\n";
+        return false;
+    }
+
     KasmGrammar grammar;
-    grammar.set_source(Source{"interrupt-test.asm", "int 0\nint 0x80\nint 255\n"});
+    grammar.set_source(Source{"interrupt-test.asm", "int 0\nint 0x80\nint 255\nint3\nint 3\n"});
     std::vector<std::unique_ptr<Statement>> statements;
     Bytes assembly;
     std::string error;
-    const Bytes expected{0xCD, 0x00, 0xCD, 0x80, 0xCD, 0xFF};
+    const Bytes expected{0xCD, 0x00, 0xCD, 0x80, 0xCD, 0xFF, 0xCC, 0xCD, 0x03};
     if (!grammar.parse_statements(statements, error) ||
         !grammar.collect_bytes(statements, assembly, cpu, error) || assembly != expected)
     {

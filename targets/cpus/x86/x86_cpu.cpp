@@ -289,6 +289,8 @@ public:
             return decode_ret(registers, bytes, offset, text);
         case 0xCF:
             return decode_iret(registers, bytes, offset, text);
+        case 0xCC:
+            return decode_int3(registers, bytes, offset, text);
 
         default:
             return false;
@@ -341,6 +343,20 @@ private:
         offset += 1;
         return true;
     }
+    bool decode_int3(const RegisterFile &registers,
+                     const std::vector<std::uint8_t> &bytes,
+                     std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 1)
+        {
+            return false;
+        }
+
+        text = "int3";
+        offset += 1;
+        return true;
+    }
+
     bool decode_ret(const RegisterFile &registers,
                     const std::vector<std::uint8_t> &bytes,
                     std::size_t &offset, std::string &text)
@@ -1597,6 +1613,18 @@ private:
         bytes.push_back(0xCF);
         return true;
     }
+    bool encode_int3(const RegisterFile &,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        if (!operands.empty())
+        {
+            return false;
+        }
+
+        bytes.push_back(0xCC);
+        return true;
+    }
 
     struct InstructionEncoding
     {
@@ -1625,7 +1653,8 @@ private:
         {"pushad", &X86Encoder::encode_pushad},
         {"popad", &X86Encoder::encode_popad},
         {"ret", &X86Encoder::encode_ret},
-        {"iret", &X86Encoder::encode_iret}};
+        {"iret", &X86Encoder::encode_iret},
+        {"int3", &X86Encoder::encode_int3}};
 };
 class X86Cpu : public Cpu
 {

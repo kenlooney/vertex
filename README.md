@@ -93,10 +93,9 @@ number; for example, `int 0x80` emits `CD 80`. The decoder reads both bytes
 and renders the interrupt number in decimal, such as `int 128`. An incomplete
 `CD` instruction is rejected without advancing the decoder.
 
-This is the two-byte `INT imm8` form, including for `int 3` (`CD 03`); the
-separate one-byte `INT3` opcode is not implemented. What happens when the
-instruction executes depends on the target environment and its interrupt
-handlers.
+In all three modes, `int3` takes no operands and emits the single-byte
+breakpoint opcode `CC`. Use `int 3` for the two-byte form `CD 03`. Both use
+vector 3 in the protected-mode boot example.
 
 `OsasmAssembler::assemble` writes the collected bytes to the specified output file
 in binary mode, replacing any existing contents. Validation and collection finish
@@ -615,7 +614,8 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
 `mov`), `B8`–`BF` (wider register-immediate `mov`), and `89` (register-to-register
 `mov`), and the supported memory-load forms of `8B` described above. It also
-recognizes `CD` followed by an interrupt number. The `48` prefix selects the
+recognizes `CC` as `int3` and `CD` followed by an interrupt number as `int`.
+The `48` prefix selects the
 64-bit forms of `B8`–`BF`, `89`, and `8B`.
 Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
 `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).

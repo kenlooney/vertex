@@ -281,6 +281,14 @@ public:
             return decode_or_ax_imm8(bytes, offset, text);
         case 0xE6:
             return decode_out_imm8_al(bytes, offset, text);
+        case 0x60:
+            return decode_pushad(registers, bytes, offset, text);
+        case 0x61:
+            return decode_popad(registers, bytes, offset, text);
+        case 0xC3:
+            return decode_ret(registers, bytes, offset, text);
+        case 0xCF:
+            return decode_iret(registers, bytes, offset, text);
 
         default:
             return false;
@@ -319,6 +327,61 @@ private:
         offset += 3 + width;
         return true;
     }
+
+    bool decode_popad(const RegisterFile &registers,
+                      const std::vector<std::uint8_t> &bytes,
+                      std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits32 || bytes.size() - offset < 1)
+        {
+            return false;
+        }
+
+        text = "popad";
+        offset += 1;
+        return true;
+    }
+    bool decode_ret(const RegisterFile &registers,
+                    const std::vector<std::uint8_t> &bytes,
+                    std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits32 || bytes.size() - offset < 1)
+        {
+            return false;
+        }
+
+        text = "ret";
+        offset += 1;
+        return true;
+    }
+    bool decode_iret(const RegisterFile &registers,
+                     const std::vector<std::uint8_t> &bytes,
+                     std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits32 || bytes.size() - offset < 1)
+        {
+            return false;
+        }
+
+        text = "iret";
+        offset += 1;
+        return true;
+    }
+
+    bool decode_pushad(const RegisterFile &registers,
+                       const std::vector<std::uint8_t> &bytes,
+                       std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits32 || bytes.size() - offset < 1)
+        {
+            return false;
+        }
+
+        text = "pushad";
+        offset += 1;
+        return true;
+    }
+
     bool decode_smsw(std::size_t &offset, std::string &text)
     {
         if (selected_mode != X86Mode::Bits16)
@@ -1483,6 +1546,57 @@ private:
         bytes.push_back(0xFB);
         return true;
     }
+    //---- Push/Pop Instructions ----
+    bool encode_pushad(const RegisterFile &,
+                       const std::vector<Operand> &operands,
+                       std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits32 || !operands.empty())
+        {
+            return false;
+        }
+
+        bytes.push_back(0x60);
+        return true;
+    }
+    bool encode_popad(const RegisterFile &,
+                      const std::vector<Operand> &operands,
+                      std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits32 || !operands.empty())
+        {
+            return false;
+        }
+
+        bytes.push_back(0x61);
+        return true;
+    }
+    //---- ret/iret Instructions ----
+    bool encode_ret(const RegisterFile &,
+                    const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits32 || !operands.empty())
+        {
+            return false;
+        }
+
+        bytes.push_back(0xC3);
+        return true;
+    }
+
+    bool encode_iret(const RegisterFile &,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits32 || !operands.empty())
+        {
+            return false;
+        }
+
+        bytes.push_back(0xCF);
+        return true;
+    }
 
     struct InstructionEncoding
     {
@@ -1507,7 +1621,11 @@ private:
         {"smsw", &X86Encoder::encode_smsw},
         {"lmsw", &X86Encoder::encode_lmsw},
         {"or", &X86Encoder::encode_or_ax_imm8},
-        {"out", &X86Encoder::encode_out_imm8_al}};
+        {"out", &X86Encoder::encode_out_imm8_al},
+        {"pushad", &X86Encoder::encode_pushad},
+        {"popad", &X86Encoder::encode_popad},
+        {"ret", &X86Encoder::encode_ret},
+        {"iret", &X86Encoder::encode_iret}};
 };
 class X86Cpu : public Cpu
 {

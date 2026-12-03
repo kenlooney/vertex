@@ -142,6 +142,51 @@ bool check_interrupts(X86Cpu &cpu)
     return true;
 }
 
+bool check_descriptor_table_loads(X86Cpu &cpu, X86Mode mode)
+{
+    const auto &registers = *cpu.register_file();
+    const bool narrow = mode == X86Mode::Bits16;
+    const bool supported = mode != X86Mode::Bits64;
+    const std::uint64_t address = narrow ? 0x7C68 : 0x12345678;
+    for (const std::string mnemonic : {"lgdt", "lidt"})
+    {
+        const bool idt = mnemonic == "lidt";
+        const auto modrm = static_cast<std::uint8_t>(
+            (idt ? 0x18 : 0x10) | (narrow ? 6 : 5));
+        const Bytes expected = narrow
+            ? Bytes{0x0F, 0x01, modrm, 0x68, 0x7C}
+            : Bytes{0x0F, 0x01, modrm, 0x78, 0x56, 0x34, 0x12};
+        Bytes encoded;
+        if (cpu.encoder()->encode(registers, mnemonic, {AbsoluteMemoryOperand{address}}, encoded) != supported ||
+            encoded != (supported ? expected : Bytes{}))
+        {
+            std::cerr << "Unexpected " << mnemonic << " encoding in " << cpu.configuration() << '\n';
+            return false;
+        }
+
+        std::size_t offset = 0;
+        std::string text = "unchanged";
+        if (cpu.decoder()->decode(registers, expected, offset, text) != supported ||
+            offset != (supported ? expected.size() : 0) ||
+            text != (supported ? mnemonic + " [" + std::to_string(address) + "]" : "unchanged"))
+        {
+            std::cerr << "Unexpected " << mnemonic << " decoding in " << cpu.configuration() << '\n';
+            return false;
+        }
+        auto truncated = expected;
+        truncated.pop_back();
+        const auto previous_text = text;
+        offset = 0;
+        if (cpu.decoder()->decode(registers, truncated, offset, text) ||
+            offset != 0 || text != previous_text)
+        {
+            std::cerr << "Truncated " << mnemonic << " changed decoder state\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 bool check_invalid_segment_moves(X86Cpu &cpu, X86Mode mode)
 {
     const auto &registers = *cpu.register_file();
@@ -1048,6 +1093,7 @@ int main(int argc, char **argv)
             !rejects_near_jump(cpu, mode.limit) ||
             !check_far_jump(cpu, supports_far_jump) ||
             !check_interrupts(cpu) ||
+            !check_descriptor_table_loads(cpu, mode.mode) ||
             !check_invalid_segment_moves(cpu, mode.mode) ||
             !check_mov_immediates(cpu, mode.mode))
         {

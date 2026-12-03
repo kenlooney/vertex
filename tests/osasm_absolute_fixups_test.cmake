@@ -1,0 +1,57 @@
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(output "${WORK_DIR}/output.bin")
+set(fixture "${WORK_DIR}/fixture.asm")
+
+function(check_output source expected)
+  execute_process(COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+  if(NOT "${result}" STREQUAL "0")
+    message(FATAL_ERROR "Assembly failed for ${source} (${result}): ${error}")
+  endif()
+  file(READ "${output}" actual HEX)
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "Unexpected bytes for ${source}: ${actual}")
+  endif()
+endfunction()
+
+string(REPEAT "00" 48 before_gdt)
+string(REPEAT "00" 18 before_entry)
+string(REPEAT "00" 348 before_signature)
+string(CONCAT boot
+  "fab800008ed88ec08ed0bc007c0f0116687c0f01e083c8010f01f0ea807c0800"
+  "${before_gdt}0000000000000000ffff0000009acf00ffff00000092cf001700507c0000"
+  "${before_entry}b8100000008ed88ec08ed0b04fe6e9b053e6e9b033e6e9b032e6e9b010e6f4f4ebfd"
+  "${before_signature}55aa")
+check_output("${SOURCE}" "${boot}")
+message(STATUS "os32: 512 bytes, LGDT 0F 01 16 68 7C, far JMP EA 80 7C 08 00, signature 55 AA")
+
+file(WRITE "${fixture}" "format raw\norg 0x80\ncode16\nlgdt [target]\nlidt [target]\n"
+  "jmp far 8:target\ndb target\ndw target\ndd target\ndq target\ntarget:\nnop\n")
+check_output("${fixture}" "0f01169e000f011e9e00ea9e0008009e9e009e0000009e0000000000000090")
+
+file(WRITE "${fixture}" "format raw\norg 0x12345000\ncode32\nlgdt [target]\nlidt [target]\n"
+  "code16\ntarget:\nnop\n")
+set(wide "0f01150e5034120f011d0e50341290")
+check_output("${fixture}" "${wide}")
+
+function(check_rejection contents diagnostic)
+  file(WRITE "${fixture}" "${contents}")
+  execute_process(COMMAND "${OSASM}" -i "${fixture}" -o "${output}" "${X86_PLUGIN}"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+  string(FIND "${error}" "${diagnostic}" match)
+  file(READ "${output}" actual HEX)
+  if(NOT "${result}" STREQUAL "1" OR match EQUAL -1 OR NOT actual STREQUAL wide)
+    message(FATAL_ERROR "Expected '${diagnostic}' and preserved output, got (${result}): ${error}")
+  endif()
+  message(STATUS "${error}")
+endfunction()
+
+check_rejection("lgdt [missing]\n" ":1:7: Unknown label: missing")
+check_rejection("jmp far 8:missing\n" ":1:11: Unknown label: missing")
+check_rejection("dd missing\n" ":1:4: Unknown label: missing")
+check_rejection("format raw\norg 0x100\ndb target\ntarget:\nnop\n"
+  ":3:4: Absolute address out of range for label: target")
+check_rejection("format raw\norg 0x10000\njmp far 8:target\ntarget:\nnop\n"
+  ":3:11: Absolute address out of range for label: target")
+check_rejection("format raw\norg 0x100000000\ncode32\nlidt [target]\ntarget:\nnop\n"
+  ":4:7: Absolute address out of range for label: target")

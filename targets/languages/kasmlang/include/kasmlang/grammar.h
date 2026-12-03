@@ -157,6 +157,31 @@ private:
         std::string filename;
     };
 
+    struct AbsoluteFixup
+    {
+        Token target;
+        std::string filename;
+        std::size_t offset;
+        std::size_t size;
+        std::string encoder_key{};
+        std::string cpu_option{};
+        std::optional<std::uint16_t> far_segment{};
+    };
+
+    static bool is_label_reference(const Token &token)
+    {
+        return token.kind == "identifier" || token.kind == "directive";
+    }
+
+    static std::size_t data_width(const std::string &directive)
+    {
+        if (directive == "db") return 1;
+        if (directive == "dw") return 2;
+        if (directive == "dd") return 4;
+        if (directive == "dq") return 8;
+        return 0;
+    }
+
     bool collect_bytes(
         const std::vector<std::unique_ptr<Statement>> &statements,
         std::vector<std::uint8_t> &output,
@@ -167,6 +192,7 @@ private:
     {
         SymbolTable symbols;
         std::vector<JumpFixup> fixups;
+        std::vector<AbsoluteFixup> absolute_fixups;
 
         if (!analyze(statements, error))
         {
@@ -222,12 +248,12 @@ private:
                     instruction->name() == "jz" ||
                     instruction->name() == "jnz")
                 {
-                    if (!collect_jump(*instruction, cpu, bytes, fixups, error))
+                    if (!collect_jump(*instruction, cpu, bytes, fixups, absolute_fixups, error))
                     {
                         return false;
                     }
                 }
-                else if (!collect_instruction(*instruction, cpu, bytes, error))
+                else if (!collect_instruction(*instruction, cpu, bytes, absolute_fixups, error))
                 {
                     return false;
                 }
@@ -300,8 +326,15 @@ private:
 
             const auto start_offset = bytes.size();
 
+            const auto width = data_width(directive->name());
             for (const auto &operand : directive->operands())
             {
+                if (width != 0 && operand.size() == 1 && is_label_reference(operand.front()))
+                {
+                    absolute_fixups.push_back({operand.front(), directive->filename(), bytes.size(), width});
+                    bytes.insert(bytes.end(), width, 0);
+                    continue;
+                }
 
                 if (directive->name() == "include")
                 {
@@ -354,9 +387,7 @@ private:
                         }
                         return false;
                     }
-                    const std::size_t width = data_directive == "db" ? 1 : data_directive == "dw" ? 2
-                                                                       : data_directive == "dd"   ? 4
-                                                                                                  : 8;
+                    const auto width = data_width(data_directive);
                     Expression value_expression;
                     if (!parse_expression(value_tokens, value_expression, error, &error_span))
                     {
@@ -545,6 +576,10 @@ private:
         {
             return false;
         }
+        if (!resolve_absolute_fixups(absolute_fixups, symbols, origin, endianness, cpu, bytes, error))
+        {
+            return false;
+        }
 
         if (debug_map)
         {
@@ -557,10 +592,97 @@ private:
         return true;
     }
 
-    static bool collect_jump(const InstructionStatement &instruction,
+    static Operand absolute_operand(std::uint64_t address, std::optional<std::uint16_t> far_segment)
+    {
+        if (far_segment)
+        {
+            return FarOperand{*far_segment, static_cast<std::uint16_t>(address)};
+        }
+        return AbsoluteMemoryOperand{address};
+    }
+
+    bool collect_absolute_instruction(const InstructionStatement &instruction,
+                                      const Token &target, const std::string &encoder_key,
+                                      std::optional<std::uint16_t> far_segment, const Cpu *cpu,
+                                      std::vector<std::uint8_t> &bytes,
+                                      std::vector<AbsoluteFixup> &fixups, std::string &error)
+    {
+        const auto start = bytes.size();
+        if (!cpu || !cpu->encoder() || !cpu->register_file() ||
+            !cpu->encoder()->encode(*cpu->register_file(), encoder_key,
+                                    {absolute_operand(0, far_segment)}, bytes) ||
+            bytes.size() == start)
+        {
+            error = "Unsupported instruction or operands: " + encoder_key;
+            set_error_location(instruction.filename(), target.span);
+            return false;
+        }
+        fixups.push_back({target, instruction.filename(), start, bytes.size() - start,
+                          encoder_key, std::string(cpu->configuration()), far_segment});
+        return true;
+    }
+
+    bool resolve_absolute_fixups(const std::vector<AbsoluteFixup> &fixups,
+                                 const SymbolTable &symbols, std::uint64_t origin,
+                                 Endianness endianness, Cpu *cpu,
+                                 std::vector<std::uint8_t> &bytes, std::string &error)
+    {
+        for (const auto &fixup : fixups)
+        {
+            const auto fail = [&](std::string message)
+            {
+                error = std::move(message) + fixup.target.text;
+                set_error_location(fixup.filename, fixup.target.span);
+                return false;
+            };
+            const auto *symbol = symbols.getSymbol(fixup.target.text);
+            if (!symbol)
+            {
+                return fail("Unknown label: ");
+            }
+
+            // Collection already checked that each label's assembly address fits.
+            const auto address = origin + symbol->offset;
+            if (fixup.encoder_key.empty())
+            {
+                if (fixup.size < sizeof(address) && (address >> (fixup.size * 8)) != 0)
+                {
+                    return fail("Absolute address out of range for label: ");
+                }
+                for (std::size_t i = 0; i < fixup.size; ++i)
+                {
+                    const auto byte = endianness == Endianness::Little ? i : fixup.size - 1 - i;
+                    bytes[fixup.offset + i] = static_cast<std::uint8_t>(address >> (byte * 8));
+                }
+                continue;
+            }
+
+            if (!fixup.cpu_option.empty() && cpu->configuration() != fixup.cpu_option &&
+                !cpu->configure(fixup.cpu_option))
+            {
+                return fail("Could not configure the CPU for absolute reference to label: ");
+            }
+            std::vector<std::uint8_t> encoded;
+            if ((fixup.far_segment && address > std::numeric_limits<std::uint16_t>::max()) ||
+                !cpu->encoder()->encode(*cpu->register_file(), fixup.encoder_key,
+                                        {absolute_operand(address, fixup.far_segment)}, encoded))
+            {
+                return fail("Absolute address out of range for label: ");
+            }
+            if (encoded.size() != fixup.size)
+            {
+                return fail("Absolute fixup changed instruction size for label: ");
+            }
+            std::copy(encoded.begin(), encoded.end(), bytes.data() + fixup.offset);
+        }
+        return true;
+    }
+
+    bool collect_jump(const InstructionStatement &instruction,
                              const Cpu *cpu,
                              std::vector<std::uint8_t> &bytes,
                              std::vector<JumpFixup> &fixups,
+                             std::vector<AbsoluteFixup> &absolute_fixups,
                              std::string &error)
     {
         const auto &operands = instruction.operands();
@@ -578,10 +700,20 @@ private:
             std::uint16_t target_offset = 0;
 
             if (tokens.size() != 4 || tokens[2].text != ":" ||
-                !parse_word(tokens[1].text, segment) ||
-                !parse_word(tokens[3].text, target_offset))
+                !parse_word(tokens[1].text, segment))
             {
                 error = "Expected 'jmp far segment:offset' with two 16-bit numbers";
+                return false;
+            }
+            if (is_label_reference(tokens[3]))
+            {
+                return collect_absolute_instruction(instruction, tokens[3], "jmp far", segment,
+                                                    cpu, bytes, absolute_fixups, error);
+            }
+            if (!parse_word(tokens[3].text, target_offset))
+            {
+                error = "Expected a 16-bit far jump offset or label";
+                set_error_location(instruction.filename(), tokens[3].span);
                 return false;
             }
 
@@ -685,6 +817,7 @@ private:
     bool collect_instruction(const InstructionStatement &instruction,
                              const Cpu *cpu,
                              std::vector<std::uint8_t> &bytes,
+                             std::vector<AbsoluteFixup> &absolute_fixups,
                              std::string &error)
     {
         if (!cpu || !cpu->encoder() || !cpu->register_file())
@@ -694,6 +827,17 @@ private:
         }
 
         const RegisterFile &registers = *cpu->register_file();
+        if ((instruction.name() == "lgdt" || instruction.name() == "lidt") &&
+            instruction.operands().size() == 1)
+        {
+            const auto &tokens = instruction.operands().front();
+            if (tokens.size() == 3 && tokens.front().kind == "opening_bracket" &&
+                is_label_reference(tokens[1]) && tokens.back().kind == "closing_bracket")
+            {
+                return collect_absolute_instruction(instruction, tokens[1], instruction.name(),
+                                                    std::nullopt, cpu, bytes, absolute_fixups, error);
+            }
+        }
         std::vector<Operand> operands;
         operands.reserve(instruction.operands().size());
         std::optional<Span> memory_span;
@@ -710,6 +854,21 @@ private:
             if (!tokens.empty() && tokens.front().kind == "opening_bracket")
             {
                 memory_span = tokens.front().span;
+                if (tokens.size() == 3 &&
+                    tokens[1].kind == "integer" &&
+                    tokens[2].kind == "closing_bracket")
+                {
+                    std::uint64_t address = 0;
+                    if (!parse_integer(tokens[1].text, address))
+                    {
+                        error = "Invalid absolute memory address";
+                        set_error_location(instruction.filename(), tokens[1].span);
+                        return false;
+                    }
+
+                    operands.emplace_back(AbsoluteMemoryOperand{address});
+                    continue;
+                }
                 if (tokens.size() == 7 &&
                     tokens[1].kind == "identifier" &&
                     tokens[2].kind == "punctuation" && tokens[2].text == "+" &&

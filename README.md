@@ -332,8 +332,9 @@ A near jump written before the first directive keeps its 16-bit encoding even
 though its target appears under `code64`. For raw binary decoding, the caller
 supplies the mode at each boundary because a mode directive emits no marker.
 
-For a far jump, KASM parses both numeric fields with `parse_word()` and passes
-a `FarOperand` directly to the encoder. Each field is written low byte first.
+For a far jump, KASM passes a `FarOperand` to the encoder. The segment is a
+16-bit number. The offset can be a 16-bit number or a label whose address
+fits that field. Each field is written low byte first.
 For example, `jmp far 0x1234:0x5678` emits `EA 78 56 34 12` and decodes as
 `jmp far 4660:22136`.
 
@@ -450,6 +451,37 @@ jumps within the image keep the same displacement.
 
 [examples/org.asm](examples/org.asm) produces `EB 01 00 03` and reports
 `start` at `0x7C00` and `done` at `0x7C03` in the debug map.
+
+An absolute label reference uses the origin plus the label's file offset.
+KASM accepts a bare label as a `db`, `dw`, `dd`, or `dq` operand, as the
+offset of a 16-bit far jump, or inside brackets for `lgdt` and `lidt` in
+`code16` or `code32`. Byte collection reserves space on the first pass.
+It resolves data using the CPU's byte order and re-encodes instructions in
+their original modes. Undefined or out-of-range addresses report the
+reference location.
+
+The x86 codec supports `cli`, `sti`, and `out imm8, al` in all three modes,
+plus `smsw ax`, `lmsw ax`, and `or ax, imm8` with immediates `0` through
+`127` in `code16`.
+
+#### Boot the os32 example in QEMU
+
+[examples/os32.asm](examples/os32.asm) uses these fixups in a 512-byte BIOS
+boot sector that enters 32-bit protected mode. After a Windows Debug build,
+run these commands in PowerShell from the repository root.
+
+```powershell
+.\bin\Debug\osasm.exe -i examples/os32.asm -o build/windows-debug/os32.bin .\bin\Debug\x86_cpu.dll
+qemu-system-i386 -drive "format=raw,file=build/windows-debug/os32.bin" `
+  -display none -serial none -monitor none -debugcon stdio `
+  -global isa-debugcon.iobase=0xe9 `
+  -device "isa-debug-exit,iobase=0xf4,iosize=0x04" -no-reboot
+```
+
+QEMU prints `OS32` in the terminal through the debug console on port `0xE9`.
+The debug-exit device on port `0xF4` closes QEMU with the expected exit status
+`33`. The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including
+the resolved addresses and the final `55 AA` boot signature.
 
 An output-format plugin system is a longer-term design goal, separate from CPU
 and grammar plugins:
@@ -650,7 +682,7 @@ class, a registration macro, and a loader.
 
 | Kind | Base class | Registration macro | Loader | ABI |
 | --- | --- | --- | --- | ---: |
-| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 10 |
+| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 11 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
 | Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 8 |
 
@@ -700,7 +732,8 @@ in a form that can be passed back to `configure()`.
 
 CPU ABI **9** adds `MemoryOperand` to the shared `Operand` variant used by
 the encoder interface. CPU ABI **10** extends it with an optional index and
-scale. Rebuild CPU plugins against the updated headers.
+scale. CPU ABI **11** adds `AbsoluteMemoryOperand` for absolute memory
+addresses. Rebuild CPU plugins against the updated headers.
 
 Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
 `Grammar::collect_bytes()` overload. Grammar ABI **8** adds the origin to

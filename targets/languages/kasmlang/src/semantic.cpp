@@ -17,6 +17,25 @@ bool KasmSemanticAnalyzer::analyze(
     bool has_org_been_set = false;
     for (const auto &stmt : statements)
     {
+        if(const auto *instStmt =
+            dynamic_cast<const InstructionStatement *>(stmt.get()))
+        {
+            // No operand instructions
+            if(
+                instStmt->name() == "cli" ||
+                instStmt->name() == "sti" ||
+                instStmt->name() == "hlt"
+            ) {
+                if(instStmt->operands().size() != 0)
+                {
+                    error_filename_ = instStmt->filename();
+                    error_span_ = instStmt->span();
+                    error = "The '" + instStmt->name() + "' instruction does not take any operands.";
+                    return false;
+                }
+            }
+            continue;
+        }
         if (const auto *dirStmt =
                 dynamic_cast<const DirectiveStatement *>(stmt.get()))
         {
@@ -63,6 +82,11 @@ bool KasmSemanticAnalyzer::analyze(
 
                 for (const auto &operand : dirStmt->operands())
                 {
+                    if (operand.size() == 1 &&
+                        (operand.front().kind == "identifier" || operand.front().kind == "directive"))
+                    {
+                        continue;
+                    }
                     if (operand.size() != 1 || operand.front().kind != "integer")
                     {
                         Expression expression;
@@ -96,6 +120,11 @@ bool KasmSemanticAnalyzer::analyze(
 
                 for (const auto &operand : dirStmt->operands())
                 {
+                    if (operand.size() == 1 &&
+                        (operand.front().kind == "identifier" || operand.front().kind == "directive"))
+                    {
+                        continue;
+                    }
                     if (operand.size() != 1 || operand.front().kind != "integer")
                     {
                         error = "The 'dw' directive expects integer word operands.";
@@ -120,6 +149,11 @@ bool KasmSemanticAnalyzer::analyze(
 
                 for (const auto &operand : dirStmt->operands())
                 {
+                    if (operand.size() == 1 &&
+                        (operand.front().kind == "identifier" || operand.front().kind == "directive"))
+                    {
+                        continue;
+                    }
                     if (operand.size() != 1 || operand.front().kind != "integer")
                     {
                         error = "The 'dd' directive expects integer double word operands.";
@@ -144,6 +178,11 @@ bool KasmSemanticAnalyzer::analyze(
 
                 for (const auto &operand : dirStmt->operands())
                 {
+                    if (operand.size() == 1 &&
+                        (operand.front().kind == "identifier" || operand.front().kind == "directive"))
+                    {
+                        continue;
+                    }
                     if (operand.size() != 1 || operand.front().kind != "integer")
                     {
                         error = "The 'dq' directive expects integer quad word operands.";

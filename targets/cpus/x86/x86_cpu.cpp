@@ -251,6 +251,37 @@ public:
         case 0x8E: // MOV Sreg, r/m16 opcode
             return decode_mov_segment(registers, bytes, offset, text);
 
+        case 0xFA: // CLI opcode
+            return decode_cli(registers, bytes, offset, text);
+        case 0xFB: // STI opcode
+            return decode_sti(registers, bytes, offset, text);
+        case 0xF4: // HLT opcode
+            return decode_hlt(registers, bytes, offset, text);
+        case 0x0F:
+            if (bytes.size() - offset < 3 || bytes[offset + 1] != 0x01)
+            {
+                return false;
+            }
+            switch (bytes[offset + 2])
+            {
+            case 0x15:
+            case 0x16:
+            case 0x1D:
+            case 0x1E:
+                return decode_descriptor_table_load(bytes, offset, text);
+            case 0xE0:
+                return decode_smsw(offset, text);
+            case 0xF0:
+                return decode_lmsw(offset, text);
+
+            default:
+                return false;
+            }
+        case 0x83:
+            return decode_or_ax_imm8(bytes, offset, text);
+        case 0xE6:
+            return decode_out_imm8_al(bytes, offset, text);
+
         default:
             return false;
         }
@@ -267,6 +298,111 @@ public:
 private:
     X86Mode selected_mode = X86Mode::Bits16;
 
+    bool decode_descriptor_table_load(const std::vector<std::uint8_t> &bytes,
+                                      std::size_t &offset, std::string &text)
+    {
+        const std::size_t width = selected_mode == X86Mode::Bits16 ? 2 : 4;
+        const auto modrm = bytes[offset + 2];
+        const auto base = selected_mode == X86Mode::Bits16 ? 6 : 5;
+        if (selected_mode == X86Mode::Bits64 || bytes.size() - offset < 3 + width ||
+            (modrm & 7) != base)
+        {
+            return false;
+        }
+        std::uint64_t address = 0;
+        for (std::size_t i = 0; i < width; ++i)
+        {
+            address |= static_cast<std::uint64_t>(bytes[offset + 3 + i]) << (8 * i);
+        }
+        const char *mnemonic = modrm & 0x08 ? "lidt" : "lgdt";
+        text = std::string(mnemonic) + " [" + std::to_string(address) + "]";
+        offset += 3 + width;
+        return true;
+    }
+    bool decode_smsw(std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits16)
+        {
+            return false;
+        }
+
+        text = "smsw ax";
+        offset += 3;
+        return true;
+    }
+    bool decode_lmsw(std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits16)
+        {
+            return false;
+        }
+
+        text = "lmsw ax";
+        offset += 3;
+        return true;
+    }
+    bool decode_or_ax_imm8(const std::vector<std::uint8_t> &bytes,
+                           std::size_t &offset, std::string &text)
+    {
+        if (selected_mode != X86Mode::Bits16 || bytes.size() - offset < 3 ||
+            bytes[offset + 1] != 0xC8 || bytes[offset + 2] > 127)
+        {
+            return false;
+        }
+
+        text = "or ax, " + std::to_string(bytes[offset + 2]);
+        offset += 3;
+        return true;
+    }
+    bool decode_out_imm8_al(const std::vector<std::uint8_t> &bytes,
+                            std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 2)
+        {
+            return false;
+        }
+
+        text = "out " + std::to_string(bytes[offset + 1]) + ", al";
+        offset += 2;
+        return true;
+    }
+
+    bool decode_cli(const RegisterFile &registers,
+                    const std::vector<std::uint8_t> &bytes,
+                    std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 1)
+        {
+            return false;
+        }
+        text = "cli";
+        offset += 1;
+        return true;
+    }
+    bool decode_sti(const RegisterFile &registers,
+                    const std::vector<std::uint8_t> &bytes,
+                    std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 1)
+        {
+            return false;
+        }
+        text = "sti";
+        offset += 1;
+        return true;
+    }
+    bool decode_hlt(const RegisterFile &registers,
+                    const std::vector<std::uint8_t> &bytes,
+                    std::size_t &offset, std::string &text)
+    {
+        if (bytes.size() - offset < 1)
+        {
+            return false;
+        }
+        text = "hlt";
+        offset += 1;
+        return true;
+    }
     bool decode_interrupt(const RegisterFile &registers,
                           const std::vector<std::uint8_t> &bytes,
                           std::size_t &offset, std::string &text)
@@ -974,6 +1110,119 @@ private:
         bytes.push_back(static_cast<std::uint8_t>(interrupt_number));
         return true;
     }
+    bool encode_lgdt(const RegisterFile &,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        return encode_descriptor_table_load(0x10, operands, bytes);
+    }
+
+    bool encode_lidt(const RegisterFile &,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        return encode_descriptor_table_load(0x18, operands, bytes);
+    }
+
+    bool encode_descriptor_table_load(std::uint8_t extension,
+                                      const std::vector<Operand> &operands,
+                                      std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode == X86Mode::Bits64 || operands.size() != 1)
+        {
+            return false;
+        }
+
+        const auto *memory = std::get_if<AbsoluteMemoryOperand>(&operands.front());
+        const std::size_t width = selected_mode == X86Mode::Bits16 ? 2 : 4;
+        if (!memory || (memory->address >> (width * 8)) != 0)
+        {
+            return false;
+        }
+
+        const auto modrm = static_cast<std::uint8_t>(
+            extension | (selected_mode == X86Mode::Bits16 ? 6 : 5));
+        bytes.insert(bytes.end(), {0x0F, 0x01, modrm});
+        for (std::size_t i = 0; i < width; ++i)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(memory->address >> (8 * i)));
+        }
+        return true;
+    }
+    bool encode_smsw(const RegisterFile &,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits16 || operands.size() != 1)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands.front());
+        if (!reg || reg->name != "ax")
+        {
+            return false;
+        }
+
+        bytes.insert(bytes.end(), {0x0F, 0x01, 0xE0});
+        return true;
+    }
+    bool encode_lmsw(const RegisterFile &,
+                     const std::vector<Operand> &operands,
+                     std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits16 || operands.size() != 1)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands.front());
+        if (!reg || reg->name != "ax")
+        {
+            return false;
+        }
+
+        bytes.insert(bytes.end(), {0x0F, 0x01, 0xF0});
+        return true;
+    }
+    bool encode_or_ax_imm8(const RegisterFile &,
+                           const std::vector<Operand> &operands,
+                           std::vector<std::uint8_t> &bytes)
+    {
+        if (selected_mode != X86Mode::Bits16 || operands.size() != 2)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *immediate = std::get_if<ImmediateOperand>(&operands[1]);
+        if (!reg || reg->name != "ax" || !immediate || immediate->value > 127)
+        {
+            return false;
+        }
+
+        bytes.insert(bytes.end(), {0x83, 0xC8, static_cast<std::uint8_t>(immediate->value)});
+        return true;
+    }
+    bool encode_out_imm8_al(const RegisterFile &,
+                            const std::vector<Operand> &operands,
+                            std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+
+        const auto *port = std::get_if<ImmediateOperand>(&operands[0]);
+        const auto *reg = std::get_if<RegisterOperand>(&operands[1]);
+        if (!port || port->value > 0xFF || !reg || reg->name != "al")
+        {
+            return false;
+        }
+
+        bytes.insert(bytes.end(), {0xE6, static_cast<std::uint8_t>(port->value)});
+        return true;
+    }
 
     bool encode_mov_memory(const RegisterFile &registers,
                            const std::vector<Operand> &operands,
@@ -1213,6 +1462,28 @@ private:
         return true;
     }
 
+    bool encode_cli(const RegisterFile &, const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+        if (!operands.empty())
+        {
+            return false;
+        }
+        bytes.push_back(0xFA);
+        return true;
+    }
+
+    bool encode_sti(const RegisterFile &, const std::vector<Operand> &operands,
+                    std::vector<std::uint8_t> &bytes)
+    {
+        if (!operands.empty())
+        {
+            return false;
+        }
+        bytes.push_back(0xFB);
+        return true;
+    }
+
     struct InstructionEncoding
     {
         std::string_view mnemonic;
@@ -1228,7 +1499,15 @@ private:
         {"jmp", &X86Encoder::encode_short_jump},
         {"jmp near", &X86Encoder::encode_near_jump},
         {"jmp far", &X86Encoder::encode_far_jump},
-        {"int", &X86Encoder::encode_interrupt}};
+        {"int", &X86Encoder::encode_interrupt},
+        {"cli", &X86Encoder::encode_cli},
+        {"sti", &X86Encoder::encode_sti},
+        {"lgdt", &X86Encoder::encode_lgdt},
+        {"lidt", &X86Encoder::encode_lidt},
+        {"smsw", &X86Encoder::encode_smsw},
+        {"lmsw", &X86Encoder::encode_lmsw},
+        {"or", &X86Encoder::encode_or_ax_imm8},
+        {"out", &X86Encoder::encode_out_imm8_al}};
 };
 class X86Cpu : public Cpu
 {

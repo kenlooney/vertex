@@ -93,10 +93,9 @@ number; for example, `int 0x80` emits `CD 80`. The decoder reads both bytes
 and renders the interrupt number in decimal, such as `int 128`. An incomplete
 `CD` instruction is rejected without advancing the decoder.
 
-This is the two-byte `INT imm8` form, including for `int 3` (`CD 03`); the
-separate one-byte `INT3` opcode is not implemented. What happens when the
-instruction executes depends on the target environment and its interrupt
-handlers.
+In all three modes, `int3` takes no operands and emits the single-byte
+breakpoint opcode `CC`. Use `int 3` for the two-byte form `CD 03`. Both use
+vector 3 in the protected-mode boot example.
 
 `OsasmAssembler::assemble` writes the collected bytes to the specified output file
 in binary mode, replacing any existing contents. Validation and collection finish
@@ -485,7 +484,23 @@ after `int 3` prints `R` once `iret` returns control. The debug-exit device
 on port `0xF4` closes QEMU with status `33`.
 
 The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including the
-resolved descriptor addresses, vector 3 gate, and `55 AA` boot signature.
+resolved descriptor addresses, vector 3 and vector 6 gates, and `55 AA` boot
+signature.
+
+[os32_invalid_opcode.asm](examples/os32_invalid_opcode.asm) and
+[os32_general_protection.asm](examples/os32_general_protection.asm) share
+their boot setup and common handler through includes in `examples/lib`.
+The vector 6 stub pushes a zero error code and vector number before entering
+the common handler. The vector 13 stub pushes the vector number over the
+error code supplied by the CPU. The common handler reads the vector from
+`[esp]`. With `-debugcon file:os32.log` in the QEMU command, the two images
+produce `55 06 45` and `47 0D 45`, respectively, and exit with status `33`.
+CTest checks the image layout for both examples and adds boot checks when
+`qemu-system-i386` is available at CMake configure time.
+
+The x86 plugin encodes and decodes register `push` and `pop` for the eight
+legacy general-purpose registers at the active mode's stack operand width
+(16, 32, or 64 bits). It also supports `push` immediates from 0 to 127.
 
 An output-format plugin system is a longer-term design goal, separate from CPU
 and grammar plugins:
@@ -615,7 +630,8 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
 `mov`), `B8`–`BF` (wider register-immediate `mov`), and `89` (register-to-register
 `mov`), and the supported memory-load forms of `8B` described above. It also
-recognizes `CD` followed by an interrupt number. The `48` prefix selects the
+recognizes `CC` as `int3` and `CD` followed by an interrupt number as `int`.
+The `48` prefix selects the
 64-bit forms of `B8`–`BF`, `89`, and `8B`.
 Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
 `E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).

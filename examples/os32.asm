@@ -9,9 +9,10 @@ mov ss, ax
 mov sp, 0x7c00
 lgdt [gdtr]
 smsw ax
-or ax, 0x1
+or ax, 1
 lmsw ax
 jmp far 0x08:protected_mode_entry
+
 repeat 0x50-($-$$) db 0
 gdt_start:
 dq 0
@@ -24,24 +25,45 @@ dd gdt_start
 repeat 0x80-($-$$) db 0
 code32
 protected_mode_entry:
-    mov eax, 0x10
-    mov ds, ax
-    mov es, ax
-    mov ss, ax
-    mov al, 0x4F
-    out 0xE9, al
-    mov al, 0x53
-    out 0xE9, al
-    mov al, 0x33
-    out 0xE9, al
-    mov al, 0x32
-    out 0xE9, al
-    mov al, 0x10
-    out 0xF4, al
-halt:
-    hlt
-    jmp halt
+mov eax, 0x10
+mov ds, ax
+mov es, ax
+mov ss, ax
+mov esp, 0x7c00
+lidt [idtr]
+int 3
+boot_returned:
+mov al, 0x52
+out 0xe9, al
+mov al, 0x10
+out 0xf4, al
+boot_halt:
+hlt
+jmp boot_halt
 
-repeat 510 - ($ - $$) db 0
-db 0x55, 0xAA
+interrupt_handler:
+pushad
+mov al, 0x49
+out 0xe9, al
+popad
+iret
+handler_halt:
+hlt
+jmp handler_halt
 
+idt_start:
+repeat 3 dq 0
+idt_vector_3:
+dw interrupt_handler
+dw 0x08
+db 0
+db 0x8e
+dw 0
+idt_end:
+idtr:
+dw 31
+dd idt_start
+
+repeat 510-($-$$) db 0
+db 0x55
+db 0xaa

@@ -16,14 +16,20 @@ endfunction()
 
 string(REPEAT "00" 48 before_gdt)
 string(REPEAT "00" 18 before_entry)
-string(REPEAT "00" 348 before_signature)
+string(REPEAT "00" 24 before_vector_3)
+string(REPEAT "00" 298 before_signature)
 string(CONCAT boot
   "fab800008ed88ec08ed0bc007c0f0116687c0f01e083c8010f01f0ea807c0800"
   "${before_gdt}0000000000000000ffff0000009acf00ffff00000092cf001700507c0000"
-  "${before_entry}b8100000008ed88ec08ed0b04fe6e9b053e6e9b033e6e9b032e6e9b010e6f4f4ebfd"
+  "${before_entry}b8100000008ed88ec08ed0bc007c00000f011dce7c0000cd03"
+  "b052e6e9b010e6f4f4ebfd"
+  "60b049e6e961cff4ebfd"
+  "${before_vector_3}a47c0800008e0000"
+  "1f00ae7c0000"
   "${before_signature}55aa")
 check_output("${SOURCE}" "${boot}")
-message(STATUS "os32: 512 bytes, LGDT 0F 01 16 68 7C, far JMP EA 80 7C 08 00, signature 55 AA")
+message(STATUS "os32: 512 bytes, LIDT 0F 01 1D CE 7C 00 00, INT 3 CD 03, signature 55 AA")
+message(STATUS "os32: vector 3 gate A4 7C 08 00 00 8E 00 00, IDTR 1F 00 AE 7C 00 00")
 
 file(WRITE "${fixture}" "format raw\norg 0x80\ncode16\nlgdt [target]\nlidt [target]\n"
   "jmp far 8:target\ndb target\ndw target\ndd target\ndq target\ntarget:\nnop\n")

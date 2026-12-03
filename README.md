@@ -467,8 +467,9 @@ plus `smsw ax`, `lmsw ax`, and `or ax, imm8` with immediates `0` through
 #### Boot the os32 example in QEMU
 
 [examples/os32.asm](examples/os32.asm) uses these fixups in a 512-byte BIOS
-boot sector that enters 32-bit protected mode. After a Windows Debug build,
-run these commands in PowerShell from the repository root.
+boot sector that enters 32-bit protected mode, loads an IDT, and invokes
+its vector 3 handler with `int 3`. After a Windows Debug build, run these
+commands in PowerShell from the repository root.
 
 ```powershell
 .\bin\Debug\osasm.exe -i examples/os32.asm -o build/windows-debug/os32.bin .\bin\Debug\x86_cpu.dll
@@ -478,10 +479,13 @@ qemu-system-i386 -drive "format=raw,file=build/windows-debug/os32.bin" `
   -device "isa-debug-exit,iobase=0xf4,iosize=0x04" -no-reboot
 ```
 
-QEMU prints `OS32` in the terminal through the debug console on port `0xE9`.
-The debug-exit device on port `0xF4` closes QEMU with the expected exit status
-`33`. The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including
-the resolved addresses and the final `55 AA` boot signature.
+QEMU prints `IR` in the terminal through the debug console on port `0xE9`.
+The handler prints `I` between `pushad` and `popad`. The instruction sequence
+after `int 3` prints `R` once `iret` returns control. The debug-exit device
+on port `0xF4` closes QEMU with status `33`.
+
+The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including the
+resolved descriptor addresses, vector 3 gate, and `55 AA` boot signature.
 
 An output-format plugin system is a longer-term design goal, separate from CPU
 and grammar plugins:

@@ -69,6 +69,7 @@ public:
                 error = "Could not load include file: " + path;
                 return false;
             }
+            add_source_path(path);
 
             KasmLexer include_lexer(included_source);
             KasmParser include_parser(include_lexer.tokenize());

@@ -104,6 +104,12 @@ add_test(NAME osasm_debug_map_test COMMAND ${CMAKE_COMMAND}
   "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/debug_map/$<CONFIG>"
   -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_debug_map_test.cmake")
 
+add_test(NAME osasm_output_paths_test COMMAND ${CMAKE_COMMAND}
+  "-DOSASM=$<TARGET_FILE:osasm>"
+  "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
+  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/output_paths/$<CONFIG>"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/osasm_output_paths_test.cmake")
+
 add_executable(osasm_x86_mode_test osasm_x86_mode_test.cpp)
 target_include_directories(osasm_x86_mode_test PRIVATE "${CMAKE_SOURCE_DIR}/targets/cpus/x86")
 target_link_libraries(osasm_x86_mode_test PRIVATE kasmlang)

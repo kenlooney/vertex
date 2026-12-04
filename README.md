@@ -717,7 +717,7 @@ Pushes to `dev` publish prereleases named `vertex-dev-v<version>`. Pushes or mer
 `main` publish stable releases named `vertex-v<version>`. Both names use the version
 declared by `project(... VERSION ...)` in [`CMakeLists.txt`](CMakeLists.txt).
 The workflow builds the user manual from its chapter sources using that same
-version and includes the generated PDF in every release archive.
+version and includes the generated PDF and the matching x86 CPU plugin in every release archive.
 
 The release workflow runs on GitHub's standard Ubuntu, Windows, and macOS runners.
 It produces packages for:
@@ -745,7 +745,7 @@ class, a registration macro, and a loader.
 | --- | --- | --- | --- | ---: |
 | CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 11 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
-| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 8 |
+| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 9 |
 
 For example, a CPU plugin implements its register file, declares its default data
 endianness, and implements `reset()`:
@@ -799,9 +799,11 @@ addresses. Rebuild CPU plugins against the updated headers.
 Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
 `Grammar::collect_bytes()` overload. Grammar ABI **8** adds the origin to
 `DebugMap`. The map returns file-relative byte ranges and label definitions
-along with the origin after successful collection. Rebuild grammar plugins
-against the current headers. The loaders reject plugins with mismatched ABI
-versions.
+along with the origin after successful collection. Grammar ABI **9** tracks
+source paths so OSASM can check both outputs for conflicts. Grammar plugins
+that read includes should register each path with `add_source_path()`.
+Rebuild grammar plugins against the current headers. The loaders reject
+plugins with mismatched ABI versions.
 
 ## Repository layout
 

@@ -266,7 +266,7 @@ def cover(canvas, document):
     canvas.drawString(left - 2, 629, "User Manual")
     canvas.setFillColor(PALE)
     canvas.setFont("Helvetica", 14)
-    canvas.drawString(left, 597, "Getting started with KASM and OSASM")
+    canvas.drawString(left, 597, "Getting started with Ken’s Assembly Language and OSASM")
 
     canvas.setStrokeColor(colors.HexColor("#467282"))
     canvas.line(left, 571, right, 571)

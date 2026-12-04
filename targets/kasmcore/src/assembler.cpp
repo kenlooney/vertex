@@ -14,7 +14,7 @@
  * GNU General Public License for more details.
  */
 
-#include "osasm/assembler.h"
+#include "kasm/assembler.h"
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -122,7 +122,7 @@ bool write_debug_records(std::ostream &output, const DebugMap &map, const Source
 }
 }
 
-std::unique_ptr<OptionResult> OsasmAssembler::assemble(
+std::unique_ptr<OptionResult> kasm::KasmAssembler::assemble(
     const Source &source,
     const Options &options)
 {
@@ -135,7 +135,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     const auto *debugMapOption =
         dynamic_cast<const StringOption *>(options.find("debug-map"));
 
-    auto result = std::make_unique<OsasmAssembleOptionResult>(
+    auto result = std::make_unique<KasmAssembleOptionResult>(
         inputOption ? inputOption->value() : "",
         outputOption ? outputOption->value() : "",
         formatOption ? formatOption->value() : "");
@@ -143,7 +143,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (!inputOption || !outputOption)
     {
-        OsasmDiagnostic diag(
+        KasmDiagnostic diag(
             "<unknown>",
             "Missing input or output option",
             Span{0, 0});
@@ -153,7 +153,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (!grammar())
     {
-        OsasmDiagnostic diag(
+        KasmDiagnostic diag(
             source.path,
             "No grammar configured",
             Span{0, 0});
@@ -167,7 +167,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (!grammar()->parse_statements(statements, error))
     {
-        OsasmDiagnostic diag(source.path, error, Span{0, 0});
+        KasmDiagnostic diag(source.path, error, Span{0, 0});
         diag.report();
         return result;
     }
@@ -177,14 +177,14 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     {
         if (same_path(output_path, source_path))
         {
-            OsasmDiagnostic diag(output_path, "Binary output path conflicts with source file: " + source_path,
+            KasmDiagnostic diag(output_path, "Binary output path conflicts with source file: " + source_path,
                                  Span{0, 0});
             diag.report();
             return result;
         }
         if (debugMapOption && same_path(debugMapOption->value(), source_path))
         {
-            OsasmDiagnostic diag(debugMapOption->value(), "Debug map path conflicts with source file: " + source_path,
+            KasmDiagnostic diag(debugMapOption->value(), "Debug map path conflicts with source file: " + source_path,
                                  Span{0, 0});
             diag.report();
             return result;
@@ -197,7 +197,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         // the final `else { diag.report(); }` here.
         const auto &error_filename = grammar()->error_filename();
         const auto &filename = error_filename.empty() ? source.path : error_filename;
-        OsasmDiagnostic diag(filename, error, grammar()->error_span());
+        KasmDiagnostic diag(filename, error, grammar()->error_span());
 
         Source included_source;
         if (error_filename.empty())
@@ -227,7 +227,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (!cpu())
     {
-        OsasmDiagnostic diag(source.path, "No CPU configured", Span{0, 0});
+        KasmDiagnostic diag(source.path, "No CPU configured", Span{0, 0});
         diag.report();
         return result;
     }
@@ -238,7 +238,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         if (formatOption->value().empty() ||
             (!selectedFormat.empty() && selectedFormat != formatOption->value()))
         {
-            OsasmDiagnostic diag(source.path, "Empty or conflicting output format option", Span{0, 0});
+            KasmDiagnostic diag(source.path, "Empty or conflicting output format option", Span{0, 0});
             diag.report();
             return result;
         }
@@ -251,7 +251,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (selectedFormat != "raw")
     {
-        OsasmDiagnostic diag(source.path, "Unsupported output format: " + selectedFormat, Span{0, 0});
+        KasmDiagnostic diag(source.path, "Unsupported output format: " + selectedFormat, Span{0, 0});
         diag.report();
         return result;
     }
@@ -269,13 +269,13 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         const auto &map_path = debugMapOption->value();
         if (map_path.empty() || same_path(map_path, output_path))
         {
-            OsasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
+            KasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
             diag.report();
             return result;
         }
         if (!write_debug_records(debug_csv, debug_map, source, error))
         {
-            OsasmDiagnostic diag(map_path, error, Span{0, 0});
+            KasmDiagnostic diag(map_path, error, Span{0, 0});
             diag.report();
             return result;
         }
@@ -283,7 +283,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
 
     if (output.size() > static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max()))
     {
-        OsasmDiagnostic diag(outputOption->value(), "Output is too large to write", Span{0, 0});
+        KasmDiagnostic diag(outputOption->value(), "Output is too large to write", Span{0, 0});
         diag.report();
         return result;
     }
@@ -291,7 +291,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     std::ofstream file(output_path, std::ios::binary | std::ios::trunc);
     if (!file)
     {
-        OsasmDiagnostic diag(outputOption->value(), "Failed to open output file", Span{0, 0});
+        KasmDiagnostic diag(outputOption->value(), "Failed to open output file", Span{0, 0});
         diag.report();
         return result;
     }
@@ -302,14 +302,14 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     }
     if (!file)
     {
-        OsasmDiagnostic diag(outputOption->value(), "Failed to write output file", Span{0, 0});
+        KasmDiagnostic diag(outputOption->value(), "Failed to write output file", Span{0, 0});
         diag.report();
         return result;
     }
     file.close();
     if (!file)
     {
-        OsasmDiagnostic diag(outputOption->value(), "Failed to close output file", Span{0, 0});
+        KasmDiagnostic diag(outputOption->value(), "Failed to close output file", Span{0, 0});
         diag.report();
         return result;
     }
@@ -320,14 +320,14 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         // Recheck after creating the binary so the filesystem can identify aliases.
         if (same_path(map_path, output_path))
         {
-            OsasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
+            KasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
             diag.report();
             return result;
         }
         std::ofstream map_file(map_path, std::ios::binary | std::ios::trunc);
         if (!map_file)
         {
-            OsasmDiagnostic diag(map_path, "Failed to open debug map", Span{0, 0});
+            KasmDiagnostic diag(map_path, "Failed to open debug map", Span{0, 0});
             diag.report();
             return result;
         }
@@ -335,13 +335,13 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         map_file.close();
         if (!map_file)
         {
-            OsasmDiagnostic diag(map_path, "Failed to write debug map", Span{0, 0});
+            KasmDiagnostic diag(map_path, "Failed to write debug map", Span{0, 0});
             diag.report();
             return result;
         }
     }
 
-    result = std::make_unique<OsasmAssembleOptionResult>(
+    result = std::make_unique<KasmAssembleOptionResult>(
         inputOption->value(), outputOption->value(), selectedFormat);
     result->set(true);
     return result;

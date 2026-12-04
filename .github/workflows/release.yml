@@ -67,7 +67,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: vertex-user-manual
-          path: Vertex-OSASM-User-Manual.pdf
+          path: Vertex-KASM-User-Manual.pdf
           if-no-files-found: error
 
   build:

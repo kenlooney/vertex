@@ -6,13 +6,13 @@ set(plain "${WORK_DIR}/plain.bin")
 set(map "${WORK_DIR}/debug.csv")
 
 execute_process(
-  COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" "--debug-map=${map}"
+  COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" "--debug-map=${map}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "0")
   message(FATAL_ERROR "Assembly with a debug map failed (${result}): ${error}")
 endif()
 execute_process(
-  COMMAND "${OSASM}" -i "${source}" -o "${plain}" "${X86_PLUGIN}"
+  COMMAND "${KASM}" -i "${source}" -o "${plain}" "${X86_PLUGIN}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "0")
   message(FATAL_ERROR "Plain assembly failed (${result}): ${error}")
@@ -42,7 +42,7 @@ if(NOT normalized_csv STREQUAL expected_csv)
 endif()
 
 execute_process(
-  COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" "--debug-map=${output}"
+  COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" "--debug-map=${output}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 file(READ "${output}" after_rejection HEX)
 if(NOT "${result}" STREQUAL "1" OR NOT error MATCHES "distinct output path" OR
@@ -51,7 +51,7 @@ if(NOT "${result}" STREQUAL "1" OR NOT error MATCHES "distinct output path" OR
 endif()
 
 execute_process(
-  COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" "--debug-map=${WORK_DIR}"
+  COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" "--debug-map=${WORK_DIR}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "1" OR NOT error MATCHES "Failed to open debug map")
   message(FATAL_ERROR "Expected a debug map open error, got (${result}): ${error}")

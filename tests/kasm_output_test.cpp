@@ -1,5 +1,5 @@
 #include "kasmlang/grammar.h"
-#include "osasm/assembler.h"
+#include "kasm/assembler.h"
 #include "vertex/common/encoder.h"
 
 #include <chrono>
@@ -43,7 +43,7 @@ int main() {
     const auto path = directory / "output.bin";
     OutputTestCpu cpu;
     KasmGrammar grammar;
-    OsasmAssembler assembler;
+    kasm::KasmAssembler assembler;
     assembler.setCpu(&cpu);
     assembler.setGrammar(&grammar);
 
@@ -84,7 +84,7 @@ int main() {
 
     for(const auto& text : {std::string("format raw\n") + data, data}) {
         const auto result = assemble(text, path);
-        const auto* details = dynamic_cast<const OsasmAssembleOptionResult*>(result.get());
+        const auto* details = dynamic_cast<const kasm::KasmAssembleOptionResult*>(result.get());
         if(!result || result->failed() || !details || details->format() != "raw" ||
             !matches_file(expected)) {
             std::cerr << "Raw binary assembly failed\n";

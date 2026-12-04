@@ -19,7 +19,7 @@
 #include <string>
 #include <string_view>
 #include "vertex/loaders/cpuloader.h"
-#include "osasm/assembler.h"
+#include "kasm/assembler.h"
 #include "kasmlang/grammar.h"
 
 
@@ -33,7 +33,7 @@ int main(int argc, char* argv[]) {
         argv[2][0] == '\0' || argv[4][0] == '\0' || argv[5][0] == '\0' ||
         (argc == 7 && (debugMapArgument.substr(0, debugMapPrefix.size()) != debugMapPrefix ||
                        debugMapArgument.size() == debugMapPrefix.size()))) {
-        std::cerr << "Usage: osasm (-i|--input) <input-file> (-o|--output) <output-file> "
+        std::cerr << "Usage: " << argv[0] << " (-i|--input) <input-file> (-o|--output) <output-file> "
                      "<cpu-plugin> [--debug-map=<path>]\n";
         return 1;
     }
@@ -48,7 +48,7 @@ int main(int argc, char* argv[]) {
     std::cout << "CPU name: " << loader.cpu()->name() << std::endl;
 
     // Construct assembler and grammar
-    OsasmAssembler assembler;
+    kasm::KasmAssembler assembler;
     KasmGrammar grammar;
     assembler.setCpu(loader.cpu());
     assembler.setGrammar(&grammar);

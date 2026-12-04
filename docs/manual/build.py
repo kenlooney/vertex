@@ -1,4 +1,4 @@
-"""Build the Vertex and OSASM user manual from numbered Markdown chapters."""
+"""Build the Vertex and KASM user manual from numbered Markdown chapters."""
 
 import argparse
 import re
@@ -18,8 +18,8 @@ from reportlab.platypus.tableofcontents import TableOfContents
 
 MANUAL_DIR = Path(__file__).resolve().parent
 REPO = MANUAL_DIR.parents[1]
-OUTPUT = REPO / "Vertex-OSASM-User-Manual.pdf"
-TITLE = "Vertex and OSASM User Manual"
+OUTPUT = REPO / "Vertex-KASM-User-Manual.pdf"
+TITLE = "Vertex and KASM User Manual"
 WIDTH, HEIGHT = letter
 MARGIN = 54
 FRAME_INSET = 6  # SimpleDocTemplate's frame padding
@@ -262,11 +262,11 @@ def cover(canvas, document):
     canvas.drawString(left, 729, f"VERTEX {document.version}")
     canvas.setFillColor(colors.white)
     canvas.setFont("Helvetica-Bold", 43)
-    canvas.drawString(left - 2, 679, "Vertex and OSASM")
+    canvas.drawString(left - 2, 679, "Vertex and KASM")
     canvas.drawString(left - 2, 629, "User Manual")
     canvas.setFillColor(PALE)
     canvas.setFont("Helvetica", 14)
-    canvas.drawString(left, 597, "Getting started with Ken’s Assembly Language and OSASM")
+    canvas.drawString(left, 597, "Getting started with Ken’s Assembly Language and KASM using Vertex")
 
     canvas.setStrokeColor(colors.HexColor("#467282"))
     canvas.line(left, 571, right, 571)
@@ -302,7 +302,7 @@ def page_furniture(canvas, document):
     canvas.rect(left, 752, 14, 3, fill=1, stroke=0)
     canvas.setFillColor(MUTED)
     canvas.setFont("Helvetica-Bold", 9)
-    canvas.drawString(left + 23, 750, "VERTEX AND OSASM USER MANUAL")
+    canvas.drawString(left + 23, 750, "VERTEX AND KASM USER MANUAL")
     canvas.setFont("Helvetica", 9)
     canvas.drawRightString(right, 750, f"Vertex {document.version}")
     canvas.setStrokeColor(RULE)

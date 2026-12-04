@@ -6,7 +6,7 @@ function(check_memory_error name instruction column diagnostic)
   file(WRITE "${source}" "code32\n${instruction}\n")
   file(REMOVE "${output}")
 
-  execute_process(COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+  execute_process(COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   string(FIND "${error}" ":${column}: ${diagnostic}" location)
   if(NOT result STREQUAL "1" OR EXISTS "${output}" OR location EQUAL -1)

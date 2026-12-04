@@ -1,5 +1,5 @@
 #include "kasmlang/grammar.h"
-#include "osasm/assembler.h"
+#include "kasm/assembler.h"
 #include "vertex/loaders/cpuloader.h"
 
 #include <cstddef>
@@ -14,7 +14,7 @@
 
 int main(int argc, char* argv[]) {
     if (argc != 4 && argc != 5) {
-        std::cerr << "Usage: osasm_x86_decode_test <source> <cpu-plugin> <output> [test-case]\n";
+        std::cerr << "Usage: kasm_x86_decode_test <source> <cpu-plugin> <output> [test-case]\n";
         return 1;
     }
 
@@ -40,7 +40,7 @@ int main(int argc, char* argv[]) {
     }
 
     KasmGrammar grammar;
-    OsasmAssembler assembler;
+    kasm::KasmAssembler assembler;
     assembler.setCpu(cpu);
     assembler.setGrammar(&grammar);
 

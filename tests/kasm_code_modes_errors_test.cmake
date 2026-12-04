@@ -5,7 +5,7 @@ set(output "${WORK_DIR}/output.bin")
 function(check_rejection assembly expected_error)
   file(WRITE "${source}" "${assembly}\n")
   execute_process(
-    COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+    COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result
     ERROR_VARIABLE error)
   string(STRIP "${error}" error)

@@ -23,7 +23,7 @@ function(check_conflict binary_path map_path output_kind source_name)
     set(map_argument "--debug-map=${map_path}")
   endif()
   execute_process(
-    COMMAND "${OSASM}" -i "${source}" -o "${binary_path}" "${X86_PLUGIN}" ${map_argument}
+    COMMAND "${KASM}" -i "${source}" -o "${binary_path}" "${X86_PLUGIN}" ${map_argument}
     WORKING_DIRECTORY "${WORK_DIR}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   if(NOT result STREQUAL "1" OR
@@ -71,7 +71,7 @@ if(WIN32 AND EXISTS "${WORK_DIR}/SOURCE.ASM")
 endif()
 
 execute_process(
-  COMMAND "${OSASM}" -i "${source}" -o "${binary}" "${X86_PLUGIN}" "--debug-map=${map}"
+  COMMAND "${KASM}" -i "${source}" -o "${binary}" "${X86_PLUGIN}" "--debug-map=${map}"
   WORKING_DIRECTORY "${WORK_DIR}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 file(READ "${binary}" bytes HEX)

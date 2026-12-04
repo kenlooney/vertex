@@ -1,6 +1,6 @@
 # Write KASM source files
 
-KASM is the assembly language OSASM reads. Use lowercase instruction names, directives, and register names. Write one instruction or directive per line. A semicolon starts a comment.
+Ken’s Assembly Language (KASM) is the source language accepted by the `kasm` command. Use lowercase instruction names, directives, and register names. Write one instruction or directive per line. A semicolon starts a comment.
 
 ## Name a place in your program
 
@@ -30,4 +30,4 @@ Use a label wherever one of the supported forms needs its absolute address, even
 
 ## Use another source file
 
-Write `include "lib/startup.inc"` to assemble that file's contents at the include line. OSASM looks for a relative path beside the main source file. Keep included files one level deep.
+Write `include "lib/startup.inc"` to assemble that file's contents at the include line. KASM looks for a relative path beside the main source file. Keep included files one level deep.

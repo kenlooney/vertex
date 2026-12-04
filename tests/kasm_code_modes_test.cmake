@@ -1,5 +1,5 @@
 execute_process(
-  COMMAND "${OSASM}" -i "${SOURCE}" -o "${OUTPUT}" "${X86_PLUGIN}"
+  COMMAND "${KASM}" -i "${SOURCE}" -o "${OUTPUT}" "${X86_PLUGIN}"
   RESULT_VARIABLE result
   ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "0")

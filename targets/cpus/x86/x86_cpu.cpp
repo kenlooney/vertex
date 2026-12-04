@@ -46,6 +46,19 @@ public:
 private:
     std::size_t group_code_;
 };
+
+class X86ControlRegister : public Register
+{
+public:
+    X86ControlRegister(const std::string &name, std::size_t width, std::size_t code)
+        : Register(name, width), group_code_(code) {}
+
+    std::size_t group_code() const { return group_code_; }
+
+private:
+    std::size_t group_code_;
+};
+
 class X86RegisterFile : public RegisterFile
 {
 public:
@@ -106,6 +119,13 @@ public:
         addRegister(std::make_unique<X86SegmentRegister>("ds", 3));
         addRegister(std::make_unique<X86SegmentRegister>("fs", 4));
         addRegister(std::make_unique<X86SegmentRegister>("gs", 5));
+
+        // Control registers
+        addRegister(std::make_unique<X86ControlRegister>("cr0", 32, 0));
+        addRegister(std::make_unique<X86ControlRegister>("cr2", 32, 2));
+        addRegister(std::make_unique<X86ControlRegister>("cr3", 32, 3));
+        // TODO: Add remaining control registers later
+        // addRegister(std::make_unique<X86ControlRegister>("cr4", 32, 4));
     }
     const X86Register *getRegisterByCode(std::size_t code, std::size_t width) const
     {
@@ -132,7 +152,21 @@ public:
         }
         return nullptr;
     }
+    const X86ControlRegister *getControlRegisterByCode(std::size_t code) const
+    {
+        for (const auto *candidate : getRegisters())
+        {
+            const auto *control =
+                dynamic_cast<const X86ControlRegister *>(candidate);
+            if (control && control->group_code() == code)
+            {
+                return control;
+            }
+        }
+        return nullptr;
+    }
 };
+
 enum class X86Mode
 {
     Bits16,
@@ -245,6 +279,10 @@ public:
             {
                 return false;
             }
+            if (bytes[offset + 1] == 0x0D)
+            {
+                return decode_or_accumulator_imm32(bytes, offset, text);
+            }
             if (bytes[offset + 1] == 0x89)
             {
                 return decode_mov_89(registers, bytes, offset, text, true);
@@ -265,6 +303,11 @@ public:
             return decode_mov_memory(registers, bytes, offset, text);
 
         case 0x66: // Operand-size override prefix
+            if (bytes.size() - offset >= 2 && bytes[offset + 1] == 0x0D)
+            {
+                return decode_or_accumulator_imm32(bytes, offset, text);
+            }
+            [[fallthrough]];
         case 0x8C: // MOV r/m16, Sreg opcode
         case 0x8E: // MOV Sreg, r/m16 opcode
             return decode_mov_segment(registers, bytes, offset, text);
@@ -279,6 +322,11 @@ public:
             if (bytes.size() - offset >= 2 && bytes[offset + 1] == 0x0B)
             {
                 return decode_ud2(registers, bytes, offset, text);
+            }
+            if (bytes.size() - offset >= 2 &&
+                (bytes[offset + 1] == 0x20 || bytes[offset + 1] == 0x22))
+            {
+                return decode_mov_control(registers, bytes, offset, text);
             }
             if (bytes.size() - offset < 3 || bytes[offset + 1] != 0x01)
             {
@@ -301,6 +349,8 @@ public:
             }
         case 0x83:
             return decode_or_ax_imm8(bytes, offset, text);
+        case 0x0D:
+            return decode_or_accumulator_imm32(bytes, offset, text);
         case 0xE6:
             return decode_out_imm8_al(bytes, offset, text);
         case 0x60:
@@ -389,7 +439,7 @@ private:
         return true;
     }
 
-       bool decode_ud2(const RegisterFile &registers,
+    bool decode_ud2(const RegisterFile &registers,
                     const std::vector<std::uint8_t> &bytes,
                     std::size_t &offset, std::string &text)
     {
@@ -504,6 +554,46 @@ private:
 
         text = "or ax, " + std::to_string(bytes[offset + 2]);
         offset += 3;
+        return true;
+    }
+    bool decode_or_accumulator_imm32(const std::vector<std::uint8_t> &bytes,
+                                     std::size_t &offset, std::string &text)
+    {
+        if (offset >= bytes.size())
+        {
+            return false;
+        }
+
+        const bool rex_w = bytes[offset] == 0x48;
+        const bool operand_size_override = bytes[offset] == 0x66;
+        const std::size_t prefix_size = (rex_w || operand_size_override) ? 1 : 0;
+        const std::size_t instruction_size = prefix_size + 5;
+
+        if (bytes.size() - offset < instruction_size)
+        {
+            return false;
+        }
+        if (bytes[offset + prefix_size] != 0x0D ||
+            (rex_w && selected_mode != X86Mode::Bits64) ||
+            (operand_size_override != (selected_mode == X86Mode::Bits16)))
+        {
+            return false;
+        }
+
+        std::uint64_t value = 0;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            value |= static_cast<std::uint64_t>(bytes[offset + prefix_size + 1 + i])
+                     << (i * 8);
+        }
+
+        if (rex_w && (value & 0x80000000u) != 0)
+        {
+            value |= 0xFFFFFFFF00000000ULL;
+        }
+
+        text = std::string(rex_w ? "or rax, " : "or eax, ") + std::to_string(value);
+        offset += instruction_size;
         return true;
     }
     bool decode_out_imm8_al(const std::vector<std::uint8_t> &bytes,
@@ -660,6 +750,43 @@ private:
 
         text = "mov " + destination->getName() + ", " + source->getName();
         offset += instruction_size;
+        return true;
+    }
+    bool decode_mov_control(const RegisterFile &registers,
+                            const std::vector<std::uint8_t> &bytes,
+                            std::size_t &offset, std::string &text)
+    {
+        if (offset >= bytes.size() || bytes.size() - offset < 3)
+        {
+            return false;
+        }
+        const auto opcode = bytes[offset + 1];
+        const auto modrm = bytes[offset + 2];
+        if (bytes[offset] != 0x0F || (opcode != 0x20 && opcode != 0x22) ||
+            (modrm & 0xC0) != 0xC0)
+        {
+            return false;
+        }
+
+        const auto control_code = (modrm >> 3) & 7;
+        const auto general_code = modrm & 7;
+        const auto *file = dynamic_cast<const X86RegisterFile *>(&registers);
+        if (!file)
+        {
+            return false;
+        }
+
+        const std::size_t gpr_width = selected_mode == X86Mode::Bits64 ? 64 : 32;
+        const auto *control = file->getControlRegisterByCode(control_code);
+        const auto *general = file->getRegisterByCode(general_code, gpr_width);
+        if (!control || !general)
+        {
+            return false;
+        }
+        text = opcode == 0x22
+                   ? "mov " + control->getName() + ", " + general->getName()
+                   : "mov " + general->getName() + ", " + control->getName();
+        offset += 3;
         return true;
     }
     bool decode_mov_segment(const RegisterFile &registers,
@@ -1044,7 +1171,8 @@ private:
                encode_mov_b8(registers, operands, bytes) ||
                encode_mov_89(registers, operands, bytes) ||
                encode_mov_segment(registers, operands, bytes) ||
-               encode_mov_memory(registers, operands, bytes);
+               encode_mov_memory(registers, operands, bytes) ||
+               encode_mov_control(registers, operands, bytes);
     }
     bool encode_mov_b8(const RegisterFile &registers,
                        const std::vector<Operand> &operands,
@@ -1167,6 +1295,50 @@ private:
         // 80 /0 uses ModR/M with mod=11 (register), reg=000, and r/m=register code.
         const auto modrm = static_cast<std::uint8_t>(0xC0 | form->register_code);
         bytes.insert(bytes.end(), {0x80, modrm, form->value});
+        return true;
+    }
+    bool encode_mov_control(const RegisterFile &registers,
+                            const std::vector<Operand> &operands,
+                            std::vector<std::uint8_t> &bytes)
+    {
+
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+
+        const std::size_t gpr_width = selected_mode == X86Mode::Bits64 ? 64 : 32;
+
+        const auto *destination = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *source = std::get_if<RegisterOperand>(&operands[1]);
+        if (!destination || !source)
+        {
+            return false;
+        }
+        const auto *destination_reg = registers.getRegisterByName(destination->name);
+        const auto *source_reg = registers.getRegisterByName(source->name);
+
+        const auto *control =
+            dynamic_cast<const X86ControlRegister *>(destination_reg);
+        const bool write_control = control != nullptr;
+        if (!write_control)
+        {
+            control = dynamic_cast<const X86ControlRegister *>(source_reg);
+        }
+
+        const auto *general = dynamic_cast<const X86Register *>(
+            write_control ? source_reg : destination_reg);
+
+        if (!control || !general || general->getWidth() != gpr_width)
+        {
+            return false;
+        }
+
+        const std::uint8_t opcode = write_control ? 0x22 : 0x20;
+        const auto modrm = static_cast<std::uint8_t>(
+            0xC0 | (control->group_code() << 3) | general->group_code());
+
+        bytes.insert(bytes.end(), {0x0F, opcode, modrm});
         return true;
     }
     bool encode_mov_segment(const RegisterFile &registers,
@@ -1337,6 +1509,13 @@ private:
         bytes.insert(bytes.end(), {0x0F, 0x01, 0xF0});
         return true;
     }
+    bool encode_or(const RegisterFile &registers,
+                   const std::vector<Operand> &operands,
+                   std::vector<std::uint8_t> &bytes)
+    {
+        return encode_or_ax_imm8(registers, operands, bytes) ||
+               encode_or_accumulator_imm32(registers, operands, bytes);
+    }
     bool encode_or_ax_imm8(const RegisterFile &,
                            const std::vector<Operand> &operands,
                            std::vector<std::uint8_t> &bytes)
@@ -1354,6 +1533,60 @@ private:
         }
 
         bytes.insert(bytes.end(), {0x83, 0xC8, static_cast<std::uint8_t>(immediate->value)});
+        return true;
+    }
+    bool encode_or_accumulator_imm32(const RegisterFile &,
+                                     const std::vector<Operand> &operands,
+                                     std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *immediate = std::get_if<ImmediateOperand>(&operands[1]);
+        if (!reg || !immediate)
+        {
+            return false;
+        }
+        const bool rex_w = reg->name == "rax" && selected_mode == X86Mode::Bits64;
+        if (reg->name != "eax" && !rex_w)
+        {
+            return false;
+        }
+
+        const bool operand_size_override =
+            reg->name == "eax" && selected_mode == X86Mode::Bits16;
+
+        const auto value = immediate->value;
+        const auto imm32 = static_cast<std::uint32_t>(value);
+
+        std::uint64_t sign_extended = imm32;
+        if ((imm32 & 0x80000000u) != 0)
+        {
+            sign_extended |= 0xFFFFFFFF00000000ULL;
+        }
+
+        if (value != (rex_w ? sign_extended : imm32))
+        {
+            return false;
+        }
+
+        if (rex_w)
+        {
+            bytes.push_back(0x48);
+        }
+        else if (operand_size_override)
+        {
+            bytes.push_back(0x66);
+        }
+
+        bytes.push_back(0x0D);
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(imm32 >> (i * 8)));
+        }
         return true;
     }
     bool encode_out_imm8_al(const RegisterFile &,
@@ -1785,7 +2018,6 @@ private:
         bytes.push_back(0x0B);
         return true;
     }
-
     struct InstructionEncoding
     {
         std::string_view mnemonic;
@@ -1808,7 +2040,7 @@ private:
         {"lidt", &X86Encoder::encode_lidt},
         {"smsw", &X86Encoder::encode_smsw},
         {"lmsw", &X86Encoder::encode_lmsw},
-        {"or", &X86Encoder::encode_or_ax_imm8},
+        {"or", &X86Encoder::encode_or},
         {"out", &X86Encoder::encode_out_imm8_al},
         {"pushad", &X86Encoder::encode_pushad},
         {"popad", &X86Encoder::encode_popad},

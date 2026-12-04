@@ -146,6 +146,47 @@ See [the 16-bit example](examples/segment_registers_16.asm) and
 `ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_segment_registers_'`
 to see their bytes and decoded instructions.
 
+### x86 control-register moves
+
+OSASM encodes and decodes `mov` in both directions between `cr0`, `cr2`,
+or `cr3` and one of the eight legacy general-purpose registers. Use a
+32-bit general register in `code16` or `code32` and a 64-bit one in `code64`.
+
+| KASM mode | Read | Write |
+| --- | --- | --- |
+| `code16`, `code32` | `mov eax, cr0` → `0F 20 C0` | `mov cr3, eax` → `0F 22 D8` |
+| `code64` | `mov rax, cr0` → `0F 20 C0` | `mov cr3, rax` → `0F 22 D8` |
+
+The encoder emits the unprefixed three-byte form in all three modes.
+ModR/M uses `mod=11`, with the control register in `reg` and the general
+register in `r/m`. The decoder uses the active mode to select the general
+register width and the opcode to order the operands.
+
+See [control_registers.asm](examples/control_registers.asm). Run
+`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_control_moves_test$'`
+to see both directions in all three modes. The test checks exact bytes,
+decoded text, and rejection of invalid operands and byte sequences.
+
+### x86 OR with an immediate
+
+OSASM encodes and decodes the accumulator forms of `or` shown below. The
+four-byte immediate after `0D` is little-endian. For `rax`, the requested
+64-bit mask must equal the sign extension of its low 32 bits.
+
+| KASM mode | Instruction | Encoded bytes |
+| --- | --- | --- |
+| `code16` | `or ax, 1` | `83 C8 01` |
+| `code16` | `or eax, 0x80000000` | `66 0D 00 00 00 80` |
+| `code32`, `code64` | `or eax, 0x80000000` | `0D 00 00 00 80` |
+| `code64` | `or rax, 0xFFFFFFFF80000000` | `48 0D 00 00 00 80` |
+
+The `code16` short-immediate `ax` form accepts values from `0` to `127`.
+The decoder prints the full mask as an unsigned decimal value so the text
+can be reassembled, including sign-extended `rax` masks. See
+[or_immediate.asm](examples/or_immediate.asm) and run
+`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_or_immediate_test$'`
+to see the bytes and decoded text.
+
 ### x86 memory loads
 
 OSASM assembles bracketed x86 memory loads in KASM. Use `mov register, [base]`

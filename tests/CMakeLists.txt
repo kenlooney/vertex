@@ -116,6 +116,12 @@ target_link_libraries(osasm_x86_control_moves_test PRIVATE kasmlang)
 add_test(NAME osasm_x86_control_moves_test COMMAND osasm_x86_control_moves_test
   "${EXAMPLES_DIR}/control_registers.asm")
 
+add_executable(osasm_x86_or_immediate_test osasm_x86_or_immediate_test.cpp)
+target_include_directories(osasm_x86_or_immediate_test PRIVATE "${CMAKE_SOURCE_DIR}/targets/cpus/x86")
+target_link_libraries(osasm_x86_or_immediate_test PRIVATE kasmlang)
+add_test(NAME osasm_x86_or_immediate_test COMMAND osasm_x86_or_immediate_test
+  "${EXAMPLES_DIR}/or_immediate.asm")
+
 add_test(NAME osasm_code_modes_test COMMAND ${CMAKE_COMMAND}
   "-DOSASM=$<TARGET_FILE:osasm>"
   "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"

@@ -167,6 +167,26 @@ See [control_registers.asm](examples/control_registers.asm). Run
 to see both directions in all three modes. The test checks exact bytes,
 decoded text, and rejection of invalid operands and byte sequences.
 
+### x86 OR with an immediate
+
+OSASM encodes and decodes the accumulator forms of `or` shown below. The
+four-byte immediate after `0D` is little-endian. For `rax`, the requested
+64-bit mask must equal the sign extension of its low 32 bits.
+
+| KASM mode | Instruction | Encoded bytes |
+| --- | --- | --- |
+| `code16` | `or ax, 1` | `83 C8 01` |
+| `code16` | `or eax, 0x80000000` | `66 0D 00 00 00 80` |
+| `code32`, `code64` | `or eax, 0x80000000` | `0D 00 00 00 80` |
+| `code64` | `or rax, 0xFFFFFFFF80000000` | `48 0D 00 00 00 80` |
+
+The `code16` short-immediate `ax` form accepts values from `0` to `127`.
+The decoder prints the full mask as an unsigned decimal value so the text
+can be reassembled, including sign-extended `rax` masks. See
+[or_immediate.asm](examples/or_immediate.asm) and run
+`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_or_immediate_test$'`
+to see the bytes and decoded text.
+
 ### x86 memory loads
 
 OSASM assembles bracketed x86 memory loads in KASM. Use `mov register, [base]`

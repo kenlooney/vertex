@@ -279,6 +279,10 @@ public:
             {
                 return false;
             }
+            if (bytes[offset + 1] == 0x0D)
+            {
+                return decode_or_accumulator_imm32(bytes, offset, text);
+            }
             if (bytes[offset + 1] == 0x89)
             {
                 return decode_mov_89(registers, bytes, offset, text, true);
@@ -299,6 +303,11 @@ public:
             return decode_mov_memory(registers, bytes, offset, text);
 
         case 0x66: // Operand-size override prefix
+            if (bytes.size() - offset >= 2 && bytes[offset + 1] == 0x0D)
+            {
+                return decode_or_accumulator_imm32(bytes, offset, text);
+            }
+            [[fallthrough]];
         case 0x8C: // MOV r/m16, Sreg opcode
         case 0x8E: // MOV Sreg, r/m16 opcode
             return decode_mov_segment(registers, bytes, offset, text);
@@ -340,6 +349,8 @@ public:
             }
         case 0x83:
             return decode_or_ax_imm8(bytes, offset, text);
+        case 0x0D:
+            return decode_or_accumulator_imm32(bytes, offset, text);
         case 0xE6:
             return decode_out_imm8_al(bytes, offset, text);
         case 0x60:
@@ -543,6 +554,46 @@ private:
 
         text = "or ax, " + std::to_string(bytes[offset + 2]);
         offset += 3;
+        return true;
+    }
+    bool decode_or_accumulator_imm32(const std::vector<std::uint8_t> &bytes,
+                                     std::size_t &offset, std::string &text)
+    {
+        if (offset >= bytes.size())
+        {
+            return false;
+        }
+
+        const bool rex_w = bytes[offset] == 0x48;
+        const bool operand_size_override = bytes[offset] == 0x66;
+        const std::size_t prefix_size = (rex_w || operand_size_override) ? 1 : 0;
+        const std::size_t instruction_size = prefix_size + 5;
+
+        if (bytes.size() - offset < instruction_size)
+        {
+            return false;
+        }
+        if (bytes[offset + prefix_size] != 0x0D ||
+            (rex_w && selected_mode != X86Mode::Bits64) ||
+            (operand_size_override != (selected_mode == X86Mode::Bits16)))
+        {
+            return false;
+        }
+
+        std::uint64_t value = 0;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            value |= static_cast<std::uint64_t>(bytes[offset + prefix_size + 1 + i])
+                     << (i * 8);
+        }
+
+        if (rex_w && (value & 0x80000000u) != 0)
+        {
+            value |= 0xFFFFFFFF00000000ULL;
+        }
+
+        text = std::string(rex_w ? "or rax, " : "or eax, ") + std::to_string(value);
+        offset += instruction_size;
         return true;
     }
     bool decode_out_imm8_al(const std::vector<std::uint8_t> &bytes,
@@ -1458,6 +1509,13 @@ private:
         bytes.insert(bytes.end(), {0x0F, 0x01, 0xF0});
         return true;
     }
+    bool encode_or(const RegisterFile &registers,
+                   const std::vector<Operand> &operands,
+                   std::vector<std::uint8_t> &bytes)
+    {
+        return encode_or_ax_imm8(registers, operands, bytes) ||
+               encode_or_accumulator_imm32(registers, operands, bytes);
+    }
     bool encode_or_ax_imm8(const RegisterFile &,
                            const std::vector<Operand> &operands,
                            std::vector<std::uint8_t> &bytes)
@@ -1475,6 +1533,60 @@ private:
         }
 
         bytes.insert(bytes.end(), {0x83, 0xC8, static_cast<std::uint8_t>(immediate->value)});
+        return true;
+    }
+    bool encode_or_accumulator_imm32(const RegisterFile &,
+                                     const std::vector<Operand> &operands,
+                                     std::vector<std::uint8_t> &bytes)
+    {
+        if (operands.size() != 2)
+        {
+            return false;
+        }
+
+        const auto *reg = std::get_if<RegisterOperand>(&operands[0]);
+        const auto *immediate = std::get_if<ImmediateOperand>(&operands[1]);
+        if (!reg || !immediate)
+        {
+            return false;
+        }
+        const bool rex_w = reg->name == "rax" && selected_mode == X86Mode::Bits64;
+        if (reg->name != "eax" && !rex_w)
+        {
+            return false;
+        }
+
+        const bool operand_size_override =
+            reg->name == "eax" && selected_mode == X86Mode::Bits16;
+
+        const auto value = immediate->value;
+        const auto imm32 = static_cast<std::uint32_t>(value);
+
+        std::uint64_t sign_extended = imm32;
+        if ((imm32 & 0x80000000u) != 0)
+        {
+            sign_extended |= 0xFFFFFFFF00000000ULL;
+        }
+
+        if (value != (rex_w ? sign_extended : imm32))
+        {
+            return false;
+        }
+
+        if (rex_w)
+        {
+            bytes.push_back(0x48);
+        }
+        else if (operand_size_override)
+        {
+            bytes.push_back(0x66);
+        }
+
+        bytes.push_back(0x0D);
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(imm32 >> (i * 8)));
+        }
         return true;
     }
     bool encode_out_imm8_al(const RegisterFile &,
@@ -1906,7 +2018,6 @@ private:
         bytes.push_back(0x0B);
         return true;
     }
-
     struct InstructionEncoding
     {
         std::string_view mnemonic;
@@ -1929,7 +2040,7 @@ private:
         {"lidt", &X86Encoder::encode_lidt},
         {"smsw", &X86Encoder::encode_smsw},
         {"lmsw", &X86Encoder::encode_lmsw},
-        {"or", &X86Encoder::encode_or_ax_imm8},
+        {"or", &X86Encoder::encode_or},
         {"out", &X86Encoder::encode_out_imm8_al},
         {"pushad", &X86Encoder::encode_pushad},
         {"popad", &X86Encoder::encode_popad},

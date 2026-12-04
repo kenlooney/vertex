@@ -10,6 +10,8 @@ Error:location.inc:2:4: The 'db' directive contains an invalid byte value: 256
 
 For a duplicate label, check both definitions. The message points to the later one and can also show where the label was first defined. For an unknown label, check its spelling and capitalization.
 
+---
+
 ## Find the source of a byte
 
 Add `--debug-map=hello.csv` to the end of the quick-start command and run it again. Open `hello.csv` in a spreadsheet or text editor.

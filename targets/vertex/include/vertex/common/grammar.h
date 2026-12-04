@@ -34,9 +34,12 @@ public:
     void set_source(const Source &source)
     {
         format_.clear();
+        source_paths_.clear();
+        add_source_path(source.path);
         lexer_ = make_lexer(source);
         parser_ = make_parser(lexer_->tokenize());
     }
+    const std::vector<std::string> &source_paths() const { return source_paths_; }
     Lexer *lexer() const { return lexer_.get(); }
     Parser *parser() const { return parser_.get(); }
     virtual bool parse_statements(
@@ -70,6 +73,7 @@ private:
     std::string format_;
     std::string error_filename_;
     Span error_span_{};
+    std::vector<std::string> source_paths_;
 
 public:
     const std::string &format() const { return format_; }
@@ -79,6 +83,13 @@ public:
     Span error_span() const { return error_span_; }
 
 protected:
+    void add_source_path(const std::string &path)
+    {
+        if (!path.empty())
+        {
+            source_paths_.push_back(path);
+        }
+    }
     void set_format(std::string format) { format_ = std::move(format); }
     virtual std::unique_ptr<Lexer> make_lexer(const Source &source) = 0;
     virtual std::unique_ptr<Parser> make_parser(std::vector<Token> tokens) = 0;

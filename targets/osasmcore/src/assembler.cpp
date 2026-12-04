@@ -62,7 +62,7 @@ void write_csv_field(std::ostream &output, std::string_view field)
 }
 
 bool write_debug_records(std::ostream &output, const DebugMap &map, const Source &main_source,
-                         const std::filesystem::path &map_path, std::string &error)
+                         std::string &error)
 {
     output << "kind,address,length,name,file,line,column\n";
     std::unordered_map<std::string, Source> included_sources;
@@ -82,11 +82,6 @@ bool write_debug_records(std::ostream &output, const DebugMap &map, const Source
             const auto [entry, inserted] = included_sources.try_emplace(filename);
             if (inserted)
             {
-                if (same_path(map_path, filename))
-                {
-                    error = "Debug map path must differ from its source files";
-                    return false;
-                }
                 if (!Source::load(filename, entry->second))
                 {
                     error = "Could not read source for debug map: " + filename;
@@ -177,6 +172,25 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         return result;
     }
 
+    const auto &output_path = outputOption->value();
+    for (const auto &source_path : grammar()->source_paths())
+    {
+        if (same_path(output_path, source_path))
+        {
+            OsasmDiagnostic diag(output_path, "Binary output path conflicts with source file: " + source_path,
+                                 Span{0, 0});
+            diag.report();
+            return result;
+        }
+        if (debugMapOption && same_path(debugMapOption->value(), source_path))
+        {
+            OsasmDiagnostic diag(debugMapOption->value(), "Debug map path conflicts with source file: " + source_path,
+                                 Span{0, 0});
+            diag.report();
+            return result;
+        }
+    }
+
     const auto report_grammar_error = [&]()
     {
         // Move the code from `const auto &error_filename` through
@@ -253,14 +267,13 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     if (debugMapOption)
     {
         const auto &map_path = debugMapOption->value();
-        if (map_path.empty() || same_path(map_path, outputOption->value()) ||
-            same_path(map_path, source.path))
+        if (map_path.empty() || same_path(map_path, output_path))
         {
             OsasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
             diag.report();
             return result;
         }
-        if (!write_debug_records(debug_csv, debug_map, source, map_path, error))
+        if (!write_debug_records(debug_csv, debug_map, source, error))
         {
             OsasmDiagnostic diag(map_path, error, Span{0, 0});
             diag.report();
@@ -275,7 +288,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
         return result;
     }
 
-    std::ofstream file(outputOption->value(), std::ios::binary | std::ios::trunc);
+    std::ofstream file(output_path, std::ios::binary | std::ios::trunc);
     if (!file)
     {
         OsasmDiagnostic diag(outputOption->value(), "Failed to open output file", Span{0, 0});
@@ -305,7 +318,7 @@ std::unique_ptr<OptionResult> OsasmAssembler::assemble(
     {
         const auto &map_path = debugMapOption->value();
         // Recheck after creating the binary so the filesystem can identify aliases.
-        if (same_path(map_path, outputOption->value()))
+        if (same_path(map_path, output_path))
         {
             OsasmDiagnostic diag(map_path, "Debug map requires a distinct output path", Span{0, 0});
             diag.report();

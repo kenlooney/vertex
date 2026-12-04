@@ -11,8 +11,6 @@ Photo: Drahtlos. [Source](https://commons.wikimedia.org/wiki/File:Intel_A80386DX
 
 ## Get ready to run OSASM
 
-Extract the entire archive into one folder. Keep OSASM and its accompanying libraries together.
+Extract the entire archive into one folder. Keep OSASM, its accompanying libraries, and the included x86 CPU plugin together.
 
-For the quick start, obtain a compatible x86 CPU plugin for your platform and architecture separately. The file is named `x86_cpu.dll` on Windows and `x86_cpu.so` on Linux and macOS. If you need to build the plugin, follow the Build and test section of the project README.
-
-Open a terminal in the folder containing OSASM. The quick start assumes the x86 plugin is in that folder too. If you keep it elsewhere, use its path in the command.
+For the quick start, open a terminal in the folder where you extracted the archive. Use the included `x86_cpu.dll` on Windows or `x86_cpu.so` on Linux and macOS.

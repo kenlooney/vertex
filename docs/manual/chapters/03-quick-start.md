@@ -1,10 +1,10 @@
-# OSASM quick start
+# KASM quick start
 
-OSASM is the flagship Vertex assembler. It reads a KASM source file and produces a raw binary. Use that binary in a project or tool that controls how the bytes are loaded.
+KASM is the flagship Vertex assembler. Run it with the `kasm` command to turn a source file into a raw binary. Use that binary in a project or tool that controls how the bytes are loaded.
 
 ## Create a source file
 
-Save the following as `hello.asm` in the folder where you plan to run OSASM.
+Save the following as `hello.asm` in the folder where you plan to run KASM.
 
 ```asm
 code16
@@ -18,13 +18,13 @@ start:
 On Windows, run this in PowerShell.
 
 ```powershell
-.\osasm.exe -i hello.asm -o hello.bin .\x86_cpu.dll
+.\kasm.exe -i hello.asm -o hello.bin .\x86_cpu.dll
 ```
 
 On Linux or macOS, run this in your terminal.
 
 ```sh
-./osasm -i hello.asm -o hello.bin ./x86_cpu.so
+./kasm -i hello.asm -o hello.bin ./x86_cpu.so
 ```
 
 The command reads `hello.asm`, uses the x86 plugin, and creates `hello.bin` in the current folder.

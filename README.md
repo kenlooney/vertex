@@ -3,7 +3,7 @@
 **A C++ framework for building extensible assemblers and compilers.**
 
 Vertex is an experimental framework with interchangeable CPU, language, and
-grammar components. Its assembler, **osasm**, translates KASM (Ken's Assembly
+grammar components. Its assembler, **kasm**, translates KASM (Ken's Assembly
 Language) to raw binary using a runtime-loaded CPU plugin. The x86 plugin can
 encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
 supports immediate far jumps in 16-bit mode and software interrupts in all
@@ -26,7 +26,7 @@ three modes.
 - Operand-free `code16`, `code32`, and `code64` directives for x86 mode changes
   within a source file.
 - Symbol lookup for forward and backward jumps.
-- Raw binary output through the `osasm` CLI, with validation before the output
+- Raw binary output through the `kasm` CLI, with validation before the output
   file is opened.
 - CTest coverage for plugin loading, KASM parsing and semantics, raw output,
   x86 encoding, and decoding round trips.
@@ -97,7 +97,7 @@ In all three modes, `int3` takes no operands and emits the single-byte
 breakpoint opcode `CC`. Use `int 3` for the two-byte form `CD 03`. Both use
 vector 3 in the protected-mode boot example.
 
-`OsasmAssembler::assemble` writes the collected bytes to the specified output file
+`KasmAssembler::assemble` writes the collected bytes to the specified output file
 in binary mode, replacing any existing contents. Validation and collection finish
 before the file is opened. File open, write, or close failures are reported as
 errors; the CLI exits with code 0 only after successful assembly and plugin cleanup.
@@ -128,7 +128,7 @@ supports the eight registers listed above for each width.
 
 ### x86 segment-register moves
 
-In `code16` and `code32`, OSASM supports register-only moves between a 16-bit
+In `code16` and `code32`, KASM supports register-only moves between a 16-bit
 general register and `es`, `cs`, `ss`, or `ds`. MOV can read `cs`. Loading
 `cs` is rejected.
 
@@ -143,12 +143,12 @@ read in `code32`. The decoder follows the same supported forms as the encoder.
 
 See [the 16-bit example](examples/segment_registers_16.asm) and
 [the 32-bit example](examples/segment_registers_32.asm). Run
-`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_segment_registers_'`
+`ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_segment_registers_'`
 to see their bytes and decoded instructions.
 
 ### x86 control-register moves
 
-OSASM encodes and decodes `mov` in both directions between `cr0`, `cr2`,
+KASM encodes and decodes `mov` in both directions between `cr0`, `cr2`,
 or `cr3` and one of the eight legacy general-purpose registers. Use a
 32-bit general register in `code16` or `code32` and a 64-bit one in `code64`.
 
@@ -163,13 +163,13 @@ register in `r/m`. The decoder uses the active mode to select the general
 register width and the opcode to order the operands.
 
 See [control_registers.asm](examples/control_registers.asm). Run
-`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_control_moves_test$'`
+`ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_x86_control_moves_test$'`
 to see both directions in all three modes. The test checks exact bytes,
 decoded text, and rejection of invalid operands and byte sequences.
 
 ### x86 OR with an immediate
 
-OSASM encodes and decodes the accumulator forms of `or` shown below. The
+KASM encodes and decodes the accumulator forms of `or` shown below. The
 four-byte immediate after `0D` is little-endian. For `rax`, the requested
 64-bit mask must equal the sign extension of its low 32 bits.
 
@@ -184,12 +184,12 @@ The `code16` short-immediate `ax` form accepts values from `0` to `127`.
 The decoder prints the full mask as an unsigned decimal value so the text
 can be reassembled, including sign-extended `rax` masks. See
 [or_immediate.asm](examples/or_immediate.asm) and run
-`ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_or_immediate_test$'`
+`ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_x86_or_immediate_test$'`
 to see the bytes and decoded text.
 
 ### x86 memory loads
 
-OSASM assembles bracketed x86 memory loads in KASM. Use `mov register, [base]`
+The assembler accepts bracketed x86 memory loads. Use `mov register, [base]`
 in any supported mode, `[base+number]` or `[base-number]` in `code32`, and
 `[base+index*scale]` in `code32` or `code64` with supported registers.
 The KASM frontend builds a `MemoryOperand`, and the x86 encoder validates
@@ -235,8 +235,8 @@ unsupported or truncated decode leaves its offset and text unchanged.
 Runnable sources for [16-bit](examples/memory_16.asm),
 [32-bit](examples/memory_32.asm), and [64-bit](examples/memory_64.asm) modes
 are in `examples/`. Run their assembly, disassembly, and diagnostic tests
-with `ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_memory_'`
-after building `osasm` and `osasm_x86_decode_test`.
+with `ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_memory_'`
+after building `kasm` and `kasm_x86_decode_test`.
 
 ### Repeating data and padding
 
@@ -273,22 +273,22 @@ of inclusion.
 
 [`examples/include.asm`](examples/include.asm) emits `01 2A 02`. The middle
 byte comes from `db 42` in [`examples/lib/startup.inc`](examples/lib/startup.inc).
-The `osasm_include_test` assembles this example, checks the exact bytes, and
+The `kasm_include_test` assembles this example, checks the exact bytes, and
 prints them in verbose mode.
 
 ```powershell
-ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_include_test$'
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_include_test$'
 ```
 
 #### Source locations and diagnostics
 
 Labels, instructions, and directives retain their original filenames through
 include expansion. Each label symbol records its output byte offset, defining
-filename, and source span. The `osasm_include_filename_test` prints and verifies
+filename, and source span. The `kasm_include_filename_test` prints and verifies
 the filename attached to an included directive.
 
 Tokens and expression nodes carry zero-based, half-open source spans. For
-errors with a source location, OSASM reports a one-based line and column,
+errors with a source location, KASM reports a one-based line and column,
 prints the source line, and marks the span with carets. A missing token uses a
 zero-width span and still gets one caret. For example, an invalid `repeat`
 count can produce:
@@ -323,7 +323,7 @@ Pass `--debug-map=<path>` after the CPU plugin path to write a source map
 alongside the assembled binary. For example, from the repository root:
 
 ```powershell
-.\bin\Debug\osasm.exe -i examples/debug_map.asm -o build/windows-debug/debug-map.bin .\bin\Debug\x86_cpu.dll --debug-map=build/windows-debug/debug-map.csv
+.\bin\Debug\kasm.exe -i examples/debug_map.asm -o build/windows-debug/debug-map.bin .\bin\Debug\x86_cpu.dll --debug-map=build/windows-debug/debug-map.csv
 ```
 
 The CSV header is `kind,address,length,name,file,line,column`. Each address is
@@ -338,15 +338,15 @@ one.
 
 The map uses the original source paths, including paths from included files.
 CSV quoting keeps filenames containing commas in one field. Use a map path
-distinct from the binary and source paths. `osasm` writes the binary first, so
+distinct from the binary and source paths. `kasm` writes the binary first, so
 a map write failure reports an error and leaves the assembled binary on disk.
 
-The `osasm_debug_map_test` assembles [`examples/debug_map.asm`](examples/debug_map.asm)
+The `kasm_debug_map_test` assembles [`examples/debug_map.asm`](examples/debug_map.asm)
 with and without the map and verifies identical bytes. Verbose mode prints
 the bytes and CSV.
 
 ```powershell
-ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_debug_map_test$'
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_debug_map_test$'
 ```
 
 ## x86 jumps and fixups
@@ -393,7 +393,7 @@ Short and near jumps use the same label-fixup process.
    range, and the collector checks that the result is the same length as the
    placeholder before copying it into the buffer.
    Malformed jumps, duplicate or unknown labels, and out-of-range targets fail
-   before `osasm` opens the output file.
+   before `kasm` opens the output file.
 
 The KASM collector owns the symbol table and fixup list for the current
 assembly. The x86 encoder helper owns the opcode and displacement range.
@@ -440,7 +440,7 @@ to patch the bytes. Unknown targets and displacements outside `-128` to
 `127` are reported at the label reference.
 
 [examples/control_flow.asm](examples/control_flow.asm) demonstrates both
-directions. Run `ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_control_flow_test$'`
+directions. Run `ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_control_flow_test$'`
 to see the symbol offsets, produced bytes, and decoded instructions.
 
 ### Adding another jump form
@@ -455,11 +455,11 @@ to see the symbol offsets, produced bytes, and decoded instructions.
 - Extend the encoding test with exact forward and backward bytes, both
   displacement limits, and a case just beyond each limit. The existing test
   also checks that failed assembly preserves an earlier output file.
-  [x86 encoding test](tests/osasm_x86_encoding_test.cmake)
+  [x86 encoding test](tests/kasm_x86_encoding_test.cmake)
 
 ## Project direction
 
-The intended osasm frontend is:
+The intended kasm frontend is:
 
 ```text
 assembly source -> lexer -> parser -> AST -> IR -> CPU-specific output
@@ -512,7 +512,7 @@ its vector 3 handler with `int 3`. After a Windows Debug build, run these
 commands in PowerShell from the repository root.
 
 ```powershell
-.\bin\Debug\osasm.exe -i examples/os32.asm -o build/windows-debug/os32.bin .\bin\Debug\x86_cpu.dll
+.\bin\Debug\kasm.exe -i examples/os32.asm -o build/windows-debug/os32.bin .\bin\Debug\x86_cpu.dll
 qemu-system-i386 -drive "format=raw,file=build/windows-debug/os32.bin" `
   -display none -serial none -monitor none -debugcon stdio `
   -global isa-debugcon.iobase=0xe9 `
@@ -524,7 +524,7 @@ The handler prints `I` between `pushad` and `popad`. The instruction sequence
 after `int 3` prints `R` once `iret` returns control. The debug-exit device
 on port `0xF4` closes QEMU with status `33`.
 
-The `osasm_absolute_fixups_test` CTest checks all 512 bytes, including the
+The `kasm_absolute_fixups_test` CTest checks all 512 bytes, including the
 resolved descriptor addresses, vector 3 and vector 6 gates, and `55 AA` boot
 signature.
 
@@ -592,7 +592,7 @@ validation. The statement test separately covers labels and instructions, while 
 expression tests cover AST construction, evaluation, precedence, grouping, mixed
 numeric bases, and arithmetic error cases.
 
-The `osasm_bytes_test` checks exact byte vectors for `db`, `dw`, `dd`, and `dq`
+The `kasm_bytes_test` checks exact byte vectors for `db`, `dw`, `dd`, and `dq`
 in little- and big-endian order, including zero and maximum `dd`/`dq` values.
 It also covers `repeat` for all four widths, zero repeats, arithmetic counts,
 and rejection of malformed directives without modifying the caller's output
@@ -602,7 +602,7 @@ A placeholder `format testformat` fixture checks the format debug message and
 verifies that the directive adds no bytes in either endian mode. This does not
 implement or validate a real output-file format.
 
-The `osasm_output_test` verifies exact raw file contents, default and explicit
+The `kasm_output_test` verifies exact raw file contents, default and explicit
 raw selection, output truncation, unsupported/conflicting formats, invalid input,
 and output-open failures. It also checks diagnostic source lines and carets for
 invalid `repeat` expressions, including a missing operand. Error diagnostics
@@ -612,14 +612,14 @@ during cleanup; it does not leave a binary file to inspect. To see the
 diagnostics, run:
 
 ```powershell
-ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_output_test$'
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_output_test$'
 ```
 
-The `osasm_x86_encoding_test` checks the short and near jump encodings at both
+The `kasm_x86_encoding_test` checks the short and near jump encodings at both
 displacement limits, among other x86 instruction and failure cases. The
 far-jump example above gives the expected bytes for an explicit address.
 
-The `osasm_x86_mode_test` assembles [`examples/x86_modes.asm`](examples/x86_modes.asm)
+The `kasm_x86_mode_test` assembles [`examples/x86_modes.asm`](examples/x86_modes.asm)
 in all three modes and prints the emitted bytes. It checks forward and backward
 fixups, near-jump round trips and signed limits, truncated input, and the
 immediate far-jump restriction. It also round-trips all eight `B8`–`BF`
@@ -632,21 +632,21 @@ changing encoder or decoder output. Scaled-index tests cover all four scales
 in 32-bit mode, 64-bit round trips, and invalid addresses.
 
 ```powershell
-cmake --build build/windows-debug --config Debug --target osasm_x86_mode_test
-ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_mode_test$'
+cmake --build build/windows-debug --config Debug --target kasm_x86_mode_test
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_x86_mode_test$'
 ```
 
-The `osasm_code_modes_test` assembles [`examples/code_modes.asm`](examples/code_modes.asm)
+The `kasm_code_modes_test` assembles [`examples/code_modes.asm`](examples/code_modes.asm)
 with the CLI and prints the bytes. The companion test checks diagnostics for
 extra operands and immediate far jumps in 32- and 64-bit modes.
 
 ```powershell
-ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_code_modes(_errors)?_test$'
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_code_modes(_errors)?_test$'
 ```
 
 ### x86 decoding round trip
 
-The `osasm_x86_decode_test` assembles [examples/decode.asm](examples/decode.asm)
+The `kasm_x86_decode_test` assembles [examples/decode.asm](examples/decode.asm)
 and verifies the raw bytes `B0 01 B1 02 90 E9 01 00 90 EB FA E9 F7 FF`. The
 loaded x86 plugin decodes them to this text.
 
@@ -664,8 +664,8 @@ To build the test and see its output on Windows, use the `windows-debug` build
 directory after configuring the project.
 
 ```powershell
-cmake --build build/windows-debug --config Debug --target osasm_x86_decode_test
-ctest --test-dir build/windows-debug -C Debug -V -R '^osasm_x86_decode_test$'
+cmake --build build/windows-debug --config Debug --target kasm_x86_decode_test
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_x86_decode_test$'
 ```
 
 The x86 decoder recognizes `90` (`nop`), `B0`–`B7` (byte-register immediate
@@ -686,18 +686,18 @@ through the decoder API and the round-trip test.
 
 The checked-in [launch configuration](.vscode/launch.json) uses the Microsoft C++
 debugger. With the C/C++ and CMake Tools extensions installed, select the
-`windows-debug` configure and build presets, then build `osasm` and `x86_cpu`.
-In Run and Debug, select **Debug osasm (directives)** and click the green arrow
+`windows-debug` configure and build presets, then build `kasm` and `x86_cpu`.
+In Run and Debug, select **Debug kasm (directives)** and click the green arrow
 or press F5.
 
 The configuration supplies the directive fixture, output path, and CPU-plugin
-path. A breakpoint at the final return in `OsasmAssembler::assemble` lets you
+path. A breakpoint at the final return in `KasmAssembler::assemble` lets you
 inspect the collected `output` vector. Rebuild after code changes before starting
 another debug session.
 
 ### Inspecting raw output in VS Code
 
-Let **Debug osasm (directives)** run to completion. It writes
+Let **Debug kasm (directives)** run to completion. It writes
 [`bin/Debug/output.bin`](bin/Debug/output.bin), which remains available after the
 debug session. In the Explorer, right-click the file and choose **Open With...**
 then **Hex Editor** (install the Microsoft Hex Editor extension if needed).
@@ -775,10 +775,10 @@ VERTEX_REGISTER_CPU(MyCpu)
 
 Build a plugin with `vertex_add_plugin(<target> <sources...>)`. The example CPU plugin is in [`targets/cpus`](targets/cpus).
 
-The `osasm` executable accepts input, output, and CPU-plugin paths:
+The `kasm` executable accepts input, output, and CPU-plugin paths:
 
 ```sh
-osasm -i <input-file> -o <output-file> <cpu-plugin> [--debug-map=<path>]
+kasm -i <input-file> -o <output-file> <cpu-plugin> [--debug-map=<path>]
 ```
 
 Plugins exchange C++ objects with Vertex, so build them with a compatible compiler and runtime. Keep plugin-created objects alive only while their plugin is loaded. Bump a plugin kind's ABI version whenever its base class or plugin interface changes.
@@ -800,7 +800,7 @@ Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
 `Grammar::collect_bytes()` overload. Grammar ABI **8** adds the origin to
 `DebugMap`. The map returns file-relative byte ranges and label definitions
 along with the origin after successful collection. Grammar ABI **9** tracks
-source paths so OSASM can check both outputs for conflicts. Grammar plugins
+source paths so KASM can check both outputs for conflicts. Grammar plugins
 that read includes should register each path with `add_source_path()`.
 Rebuild grammar plugins against the current headers. The loaders reject
 plugins with mismatched ABI versions.
@@ -811,8 +811,8 @@ plugins with mismatched ABI versions.
 targets/
   vertex/       Core types, parser foundations, plugin interfaces, and loaders
   utils/        Shared numeric conversion and utility code
-  osasm/        osasm command-line executable
-  osasmcore/    osasm assembly orchestration and assembler integration
+  kasm/         kasm command-line executable
+  kasmcore/     kasm assembly orchestration and assembler integration
   cpus/         CPU plugins
   languages/    Language plugins and language frontends
     kasmlang/   KASM lexer, parser, AST, statements, semantics, and data byte collection

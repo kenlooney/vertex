@@ -2,15 +2,15 @@
 
 ## Choose a release archive
 
-Find the release archives at https://github.com/kenlooney/vertex/releases. Pick the archive for the computer running OSASM. The project provides Windows, Linux, and macOS builds for x86-64 and ARM64. For example, choose an ARM64 archive for an Apple silicon Mac.
+Find the release archives at https://github.com/kenlooney/vertex/releases. Pick the archive for the computer running KASM. The project provides Windows, Linux, and macOS builds for x86-64 and ARM64. For example, choose an ARM64 archive for an Apple silicon Mac.
 
-Your computer's architecture determines which archive to download. The CPU plugin determines which kind of code OSASM assembles. An ARM64 build of OSASM can use an ARM64 build of the x86 plugin to assemble x86 code.
+Your computer's architecture determines which archive to download. The CPU plugin determines which kind of code KASM assembles. An ARM64 build of KASM can use an ARM64 build of the x86 plugin to assemble x86 code.
 
 ![Top view of a square Intel 386 DX processor package with model markings.](../assets/intel-80386dx.jpg "An Intel 80386DX, an early 32-bit x86 processor. The x86 plugin determines the target instruction set.")
 Photo: Drahtlos. [Source](https://commons.wikimedia.org/wiki/File:Intel_A80386DX-25.jpg) and [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Resized.
 
-## Get ready to run OSASM
+## Get ready to run KASM
 
-Extract the entire archive into one folder. Keep OSASM, its accompanying libraries, and the included x86 CPU plugin together.
+Extract the entire archive into one folder. Keep KASM, its accompanying libraries, and the included x86 CPU plugin together.
 
 For the quick start, open a terminal in the folder where you extracted the archive. Use the included `x86_cpu.dll` on Windows or `x86_cpu.so` on Linux and macOS.

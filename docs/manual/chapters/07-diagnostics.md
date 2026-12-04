@@ -2,7 +2,7 @@
 
 ## Read an error message
 
-Start with the file, line, and column in the message when OSASM provides them. For an error in an included file, open the named file and go to the reported line. In the example below, line 2 asks `db` to store a value too large for one byte.
+Start with the file, line, and column in the message when KASM provides them. For an error in an included file, open the named file and go to the reported line. In the example below, line 2 asks `db` to store a value too large for one byte.
 
 ```text
 Error:location.inc:2:4: The 'db' directive contains an invalid byte value: 256

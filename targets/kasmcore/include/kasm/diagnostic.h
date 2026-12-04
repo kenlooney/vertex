@@ -18,13 +18,13 @@
 #include "vertex/common/diagnostic.h"
 #include <iostream>
 
-class OsasmDiagnostic : public Diagnostic
+class KasmDiagnostic : public Diagnostic
 {
 public:
     using Diagnostic::Diagnostic;
     void report() override
     {
-        // Custom reporting logic for OsasmDiagnostic
+        // Custom reporting logic for KasmDiagnostic
         std::cerr << "Error:" << filename() << ":" << span().begin << ":" << span().end << ": " << message() << std::endl;
     }
     void report(const Source &source) override

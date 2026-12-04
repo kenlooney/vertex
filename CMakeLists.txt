@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(vertex VERSION 0.36.0 LANGUAGES C CXX)
+project(vertex VERSION 0.36.1 LANGUAGES C CXX)
 
 
 set(CMAKE_C_STANDARD 11)
@@ -26,21 +26,21 @@ endif()
 
 # Keep the executable and its shared libraries together in portable archives.
 if(APPLE)
-  set_target_properties(osasm PROPERTIES INSTALL_RPATH "@loader_path")
+  set_target_properties(kasm PROPERTIES INSTALL_RPATH "@loader_path")
   set_target_properties(vertex PROPERTIES INSTALL_RPATH "@loader_path")
   set_target_properties(utils PROPERTIES INSTALL_RPATH "@loader_path")
   set_target_properties(kasmlang PROPERTIES INSTALL_RPATH "@loader_path")
   set_target_properties(x86_cpu PROPERTIES INSTALL_RPATH "@loader_path")
 elseif(UNIX)
-  set_target_properties(osasm PROPERTIES INSTALL_RPATH "$ORIGIN")
+  set_target_properties(kasm PROPERTIES INSTALL_RPATH "$ORIGIN")
   set_target_properties(vertex PROPERTIES INSTALL_RPATH "$ORIGIN")
   set_target_properties(utils PROPERTIES INSTALL_RPATH "$ORIGIN")
   set_target_properties(kasmlang PROPERTIES INSTALL_RPATH "$ORIGIN")
   set_target_properties(x86_cpu PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
-install(TARGETS osasm vertex utils kasmlang x86_cpu
+install(TARGETS kasm vertex utils kasmlang x86_cpu
   RUNTIME DESTINATION .
   LIBRARY DESTINATION .)
-install(FILES Vertex-OSASM-User-Manual.pdf LICENSE DESTINATION .)
+install(FILES Vertex-KASM-User-Manual.pdf LICENSE DESTINATION .)
 
 include(CPack)

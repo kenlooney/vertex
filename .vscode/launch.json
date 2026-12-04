@@ -2,10 +2,10 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug osasm (directives)",
+            "name": "Debug kasm (directives)",
             "type": "cppvsdbg",
             "request": "launch",
-            "program": "${workspaceFolder}\\bin\\Debug\\osasm.exe",
+            "program": "${workspaceFolder}\\bin\\Debug\\kasm.exe",
             "args": [
                 "-i",
                 "${workspaceFolder}\\examples\\directives.asm",

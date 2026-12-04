@@ -3,7 +3,7 @@ set(output "${WORK_DIR}/output.bin")
 set(fixture "${WORK_DIR}/fixture.asm")
 
 function(check_output source expected)
-  execute_process(COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+  execute_process(COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   if(NOT "${result}" STREQUAL "0")
     message(FATAL_ERROR "Assembly failed for ${source} (${result}): ${error}")
@@ -46,7 +46,7 @@ check_output("${fixture}" "${wide}")
 
 function(check_rejection contents diagnostic)
   file(WRITE "${fixture}" "${contents}")
-  execute_process(COMMAND "${OSASM}" -i "${fixture}" -o "${output}" "${X86_PLUGIN}"
+  execute_process(COMMAND "${KASM}" -i "${fixture}" -o "${output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   string(FIND "${error}" "${diagnostic}" match)
   file(READ "${output}" actual HEX)

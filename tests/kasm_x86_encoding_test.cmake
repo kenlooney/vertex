@@ -25,7 +25,7 @@ nop
 done: jmp start
 ]=])
 
-execute_process(COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+execute_process(COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "0")
   message(FATAL_ERROR "Valid x86 assembly failed (${result}): ${error}")
@@ -46,7 +46,7 @@ file(WRITE "${boundary_source}"
   "jmp ah\n${forward_padding}ah:\nformat:\n${backward_padding}jmp format\n"
   "jmp near far_forward\n${near_padding}dd 0\ndw 0\ndb 0\nfar_forward:\n"
   "far_backward:\n${near_padding}dd 0\ndb 0\njmp near far_backward\n")
-execute_process(COMMAND "${OSASM}" -i "${boundary_source}" -o "${boundary_output}" "${X86_PLUGIN}"
+execute_process(COMMAND "${KASM}" -i "${boundary_source}" -o "${boundary_output}" "${X86_PLUGIN}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "0")
   message(FATAL_ERROR "Jump boundary assembly failed (${result}): ${error}")
@@ -62,7 +62,7 @@ foreach(invalid IN ITEMS "hlt 0" "mov al, bl" "mov eax, 42" "add al, 256" "add a
     "jmp near missing" "jmp near, missing" "jmp near 42"
     "jmp done\n${forward_padding}nop\ndone:" "start:\n${backward_padding}nop\njmp start")
   file(WRITE "${invalid_source}" "mov al, 0\n${invalid}\n")
-  execute_process(COMMAND "${OSASM}" -i "${invalid_source}" -o "${output}" "${X86_PLUGIN}"
+  execute_process(COMMAND "${KASM}" -i "${invalid_source}" -o "${output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   if(NOT "${result}" STREQUAL "1")
     message(FATAL_ERROR "Expected rejection of '${invalid}', got ${result}: ${error}")
@@ -77,7 +77,7 @@ set(conditional_output "${WORK_DIR}/invalid-conditional.bin")
 file(REMOVE "${conditional_output}")
 function(check_conditional_error source_content expected_error)
   file(WRITE "${invalid_source}" "${source_content}")
-  execute_process(COMMAND "${OSASM}" -i "${invalid_source}" -o "${conditional_output}" "${X86_PLUGIN}"
+  execute_process(COMMAND "${KASM}" -i "${invalid_source}" -o "${conditional_output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   string(FIND "${error}" "${expected_error}" diagnostic)
   if(NOT "${result}" STREQUAL "1" OR EXISTS "${conditional_output}" OR diagnostic EQUAL -1)

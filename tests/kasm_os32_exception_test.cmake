@@ -3,7 +3,7 @@ if(QEMU)
 endif()
 file(MAKE_DIRECTORY "${WORK_DIR}")
 set(output "${WORK_DIR}/boot.bin")
-execute_process(COMMAND "${OSASM}" -i "${SOURCE}" -o "${output}" "${X86_PLUGIN}"
+execute_process(COMMAND "${KASM}" -i "${SOURCE}" -o "${output}" "${X86_PLUGIN}"
   RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT "${result}" STREQUAL "0")
   message(FATAL_ERROR "Assembly failed for ${SOURCE} (${result}): ${error}")

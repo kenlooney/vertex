@@ -17,12 +17,14 @@
 #include <memory>
 #include "utils/options.h"
 #include "vertex/assemble/assembler.h"
-#include "osasm/diagnostic.h"
+#include "kasm/diagnostic.h"
+
+namespace kasm {
  
-class OsasmAssembleOptionResult : public OptionResult
+class KasmAssembleOptionResult : public OptionResult
 {
 public:
-    OsasmAssembleOptionResult(std::string inputPath, std::string outputPath, std::string format)
+    KasmAssembleOptionResult(std::string inputPath, std::string outputPath, std::string format)
         : inputPath_(std::move(inputPath)), outputPath_(std::move(outputPath)), format_(std::move(format)) {}
 
     const std::string& inputPath() const { return inputPath_; }
@@ -35,12 +37,14 @@ private:
     std::string format_;
 };
 
-class OsasmAssembler : public Assembler {
+class KasmAssembler : public Assembler {
 public:
-    OsasmAssembler() {}
-    virtual ~OsasmAssembler() = default;
+    KasmAssembler() {}
+    virtual ~KasmAssembler() = default;
 
     std::unique_ptr<OptionResult> assemble(
         const Source& source,
         const Options& options) override;
 };
+
+} // namespace kasm

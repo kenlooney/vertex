@@ -3,7 +3,7 @@ set(output "${WORK_DIR}/output.bin")
 
 function(check_output source expected)
   execute_process(
-    COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" ${ARGN}
+    COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}" ${ARGN}
     RESULT_VARIABLE result ERROR_VARIABLE error)
   if(NOT "${result}" STREQUAL "0")
     message(FATAL_ERROR "Assembly failed for ${source} (${result}): ${error}")
@@ -41,7 +41,7 @@ function(check_rejection assembly expected_error)
   set(source "${WORK_DIR}/invalid.asm")
   file(WRITE "${source}" "${assembly}\n")
   execute_process(
-    COMMAND "${OSASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
+    COMMAND "${KASM}" -i "${source}" -o "${output}" "${X86_PLUGIN}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
   string(FIND "${error}" "${expected_error}" match)
   file(READ "${output}" actual HEX)

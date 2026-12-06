@@ -9,6 +9,9 @@ encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
 supports immediate far jumps in 16-bit mode and software interrupts in all
 three modes.
 
+Vertex provides the infrastructure for building assemblers, compilers, languages, grammars, and CPU plugins. Execution and emulation are outside the scope of the framework. Users targeting custom CPUs are responsible for providing their own testing, emulation, simulation, or hardware environment.
+
+
 ## What exists today
 
 - Runtime-loaded CPU, language, and grammar plugin interfaces.

@@ -11,7 +11,8 @@ three modes.
 
 Vertex provides the infrastructure for building assemblers, compilers, languages, grammars, and CPU plugins. Execution and emulation are outside the scope of the framework. Users targeting custom CPUs are responsible for providing their own testing, emulation, simulation, or hardware environment.
 
-
+## What's Next
+Loading a 32-bit kernel from the boot disk
 
 ## What exists today
 

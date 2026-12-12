@@ -558,6 +558,23 @@ The boot sector loads `CR3`, sets `CR0.PG`, then prints `PG` and exits QEMU
 with status `33`. See “Try 32-bit paging” in the
 [user manual](Vertex-KASM-User-Manual.pdf) for the commands.
 
+[paging_boot64.asm](examples/paging_boot64.asm) enters 64-bit mode from a
+512-byte BIOS boot sector. QEMU loads the 12 KiB binary from
+[paging64.asm](examples/paging64.asm) at `0x1000`. The boot sector enables
+`CR4.PAE`, loads the PML4 address into `CR3`, sets `EFER.LME` and
+`CR0.PG`, then jumps to the 64-bit code selector `0x18`. The 64-bit
+entry fills the VGA text screen with blue before writing `PG` to the
+debug port. See “Boot into 64-bit mode” in the
+[user manual](Vertex-KASM-User-Manual.pdf) for the interactive run.
+
+The image test checks the boot signature, transition bytes, VGA fill, and
+page-table entries. If CMake finds `qemu-system-x86_64`, the boot test also
+checks the `PG` marker and exit status `33` using QEMU's debug-exit device.
+
+```powershell
+ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_paging_boot64(_qemu)?_test$'
+```
+
 The x86 plugin encodes and decodes register `push` and `pop` for the eight
 legacy general-purpose registers at the active mode's stack operand width
 (16, 32, or 64 bits). It also supports `push` immediates from 0 to 127.

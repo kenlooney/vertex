@@ -172,3 +172,18 @@ foreach(exception IN ITEMS invalid_opcode general_protection)
       COMMAND ${exception_test} "-DQEMU=${QEMU_SYSTEM_I386}" -P "${exception_script}")
   endif()
 endforeach()
+
+find_program(QEMU_SYSTEM_X86_64 NAMES qemu-system-x86_64)
+set(paging_boot64_test
+  "${CMAKE_COMMAND}"
+  "-DKASM=$<TARGET_FILE:kasm>"
+  "-DX86_PLUGIN=$<TARGET_FILE:x86_cpu>"
+  "-DEXAMPLES_DIR=${EXAMPLES_DIR}"
+  "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/paging_boot64/$<CONFIG>")
+set(paging_boot64_script "${CMAKE_CURRENT_SOURCE_DIR}/kasm_paging_boot64_test.cmake")
+add_test(NAME kasm_paging_boot64_test
+  COMMAND ${paging_boot64_test} -P "${paging_boot64_script}")
+if(QEMU_SYSTEM_X86_64)
+  add_test(NAME kasm_paging_boot64_qemu_test
+    COMMAND ${paging_boot64_test} "-DQEMU=${QEMU_SYSTEM_X86_64}" -P "${paging_boot64_script}")
+endif()

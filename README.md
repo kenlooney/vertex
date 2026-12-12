@@ -11,6 +11,15 @@ three modes.
 
 Vertex provides the infrastructure for building assemblers, compilers, languages, grammars, and CPU plugins. Execution and emulation are outside the scope of the framework. Users targeting custom CPUs are responsible for providing their own testing, emulation, simulation, or hardware environment.
 
+## Where I left off
+
+- **Last completed:** Chapter 78, OR with an immediate.
+- **Next step:** Revisit [Chapter 68, Create the First 32-bit Page Tables](http://127.0.0.1:3000/chapter_68.html#68-create-the-first-32-bit-page-tables) and adapt its page-table example to KASM.
+- **Then continue:** [Chapter 79, Activate 32-bit Paging](http://127.0.0.1:3000/chapter_79.html#79-activate-32-bit-paging).
+
+Update this bookmark at the end of each coding session. The
+[tutorial checkpoint in AGENTS.md](AGENTS.md#tutorial-checkpoint) records
+completed chapters and their verification.
 
 ## What exists today
 

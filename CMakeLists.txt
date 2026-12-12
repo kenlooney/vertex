@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(vertex VERSION 0.36.2 LANGUAGES C CXX)
+project(vertex VERSION 0.37.0 LANGUAGES C CXX)
 
 
 set(CMAKE_C_STANDARD 11)

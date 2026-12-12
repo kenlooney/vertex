@@ -124,8 +124,7 @@ public:
         addRegister(std::make_unique<X86ControlRegister>("cr0", 32, 0));
         addRegister(std::make_unique<X86ControlRegister>("cr2", 32, 2));
         addRegister(std::make_unique<X86ControlRegister>("cr3", 32, 3));
-        // TODO: Add remaining control registers later
-        // addRegister(std::make_unique<X86ControlRegister>("cr4", 32, 4));
+        addRegister(std::make_unique<X86ControlRegister>("cr4", 32, 4));
     }
     const X86Register *getRegisterByCode(std::size_t code, std::size_t width) const
     {
@@ -324,6 +323,13 @@ public:
                 return decode_ud2(registers, bytes, offset, text);
             }
             if (bytes.size() - offset >= 2 &&
+                (bytes[offset + 1] == 0x30 || bytes[offset + 1] == 0x32))
+            {
+                text = bytes[offset + 1] == 0x30 ? "wrmsr" : "rdmsr";
+                offset += 2;
+                return true;
+            }
+            if (bytes.size() - offset >= 2 &&
                 (bytes[offset + 1] == 0x20 || bytes[offset + 1] == 0x22))
             {
                 return decode_mov_control(registers, bytes, offset, text);
@@ -332,6 +338,7 @@ public:
             {
                 return false;
             }
+
             switch (bytes[offset + 2])
             {
             case 0x15:
@@ -858,23 +865,26 @@ private:
     bool decode_far_jump(const std::vector<std::uint8_t> &bytes,
                          std::size_t &offset, std::string &text)
     {
-        if (selected_mode != X86Mode::Bits16)
+        if (selected_mode == X86Mode::Bits64)
         {
             return false;
         }
-        if (bytes.size() - offset < 5)
+        const std::size_t offset_width = selected_mode == X86Mode::Bits16 ? 2 : 4;
+        const std::size_t length = 1 + offset_width + 2;
+        if (bytes.size() - offset < length)
         {
             return false;
         }
 
-        const auto b0 = static_cast<std::int32_t>(bytes[offset + 1]);
-        const auto b1 = static_cast<std::int32_t>(bytes[offset + 2]);
-        const auto b2 = static_cast<std::int32_t>(bytes[offset + 3]);
-        const auto b3 = static_cast<std::int32_t>(bytes[offset + 4]);
-        std::size_t off = (b1 * 256) + b0;
-        std::size_t seg = (b3 * 256) + b2;
-        text = "jmp far " + std::to_string(seg) + ":" + std::to_string(off);
-        offset += 5;
+        std::uint32_t target = 0;
+        for (std::size_t i = 0; i < offset_width; ++i)
+        {
+            target |= static_cast<std::uint32_t>(bytes[offset + 1 + i]) << (8 * i);
+        }
+        const auto selector = bytes[offset + 1 + offset_width] |
+                              (bytes[offset + 2 + offset_width] << 8);
+        text = "jmp far " + std::to_string(selector) + ":" + std::to_string(target);
+        offset += length;
         return true;
     }
 
@@ -1398,6 +1408,28 @@ private:
         bytes.push_back(0xF4);
         return true;
     }
+    bool encode_rdmsr(const RegisterFile &, const std::vector<Operand> &operands,
+                      std::vector<std::uint8_t> &bytes)
+    {
+        if (!operands.empty())
+        {
+            return false;
+        }
+        bytes.push_back(0x0F);
+        bytes.push_back(0x32);
+        return true;
+    }
+    bool encode_wrmsr(const RegisterFile &, const std::vector<Operand> &operands,
+                      std::vector<std::uint8_t> &bytes)
+    {
+        if (!operands.empty())
+        {
+            return false;
+        }
+        bytes.push_back(0x0F);
+        bytes.push_back(0x30);
+        return true;
+    }
 
     bool encode_nop(const RegisterFile &, const std::vector<Operand> &operands,
                     std::vector<std::uint8_t> &bytes)
@@ -1827,23 +1859,24 @@ private:
     bool encode_far_jump(const RegisterFile &, const std::vector<Operand> &operands,
                          std::vector<std::uint8_t> &bytes)
     {
-        if (selected_mode != X86Mode::Bits16)
-        {
-            return false;
-        }
-        if (operands.size() != 1)
+        if (selected_mode == X86Mode::Bits64 || operands.size() != 1)
         {
             return false;
         }
         const auto *far = std::get_if<FarOperand>(&operands.front());
-        if (!far)
+        const std::size_t offset_width = selected_mode == X86Mode::Bits16 ? 2 : 4;
+        if (!far || (offset_width == 2 && far->offset > 0xFFFF))
+        {
             return false;
+        }
 
-        bytes.insert(bytes.end(), {0xEA,
-                                   static_cast<std::uint8_t>(far->offset % 256),
-                                   static_cast<std::uint8_t>(far->offset / 256),
-                                   static_cast<std::uint8_t>(far->segment % 256),
-                                   static_cast<std::uint8_t>(far->segment / 256)});
+        bytes.push_back(0xEA);
+        for (std::size_t i = 0; i < offset_width; ++i)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(far->offset >> (8 * i)));
+        }
+        bytes.push_back(static_cast<std::uint8_t>(far->segment));
+        bytes.push_back(static_cast<std::uint8_t>(far->segment >> 8));
         return true;
     }
 
@@ -2049,7 +2082,9 @@ private:
         {"int3", &X86Encoder::encode_int3},
         {"ud2", &X86Encoder::encode_ud2},
         {"push", &X86Encoder::encode_push},
-        {"pop", &X86Encoder::encode_pop}};
+        {"pop", &X86Encoder::encode_pop},
+        {"rdmsr", &X86Encoder::encode_rdmsr},
+        {"wrmsr", &X86Encoder::encode_wrmsr}};
 };
 class X86Cpu : public Cpu
 {

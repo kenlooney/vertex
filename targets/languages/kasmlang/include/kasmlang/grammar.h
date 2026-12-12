@@ -597,7 +597,7 @@ private:
     {
         if (far_segment)
         {
-            return FarOperand{*far_segment, static_cast<std::uint16_t>(address)};
+            return FarOperand{*far_segment, static_cast<std::uint32_t>(address)};
         }
         return AbsoluteMemoryOperand{address};
     }
@@ -664,7 +664,7 @@ private:
                 return fail("Could not configure the CPU for absolute reference to label: ");
             }
             std::vector<std::uint8_t> encoded;
-            if ((fixup.far_segment && address > std::numeric_limits<std::uint16_t>::max()) ||
+            if ((fixup.far_segment && address > std::numeric_limits<std::uint32_t>::max()) ||
                 !cpu->encoder()->encode(*cpu->register_file(), fixup.encoder_key,
                                         {absolute_operand(address, fixup.far_segment)}, encoded))
             {
@@ -698,12 +698,12 @@ private:
         if (far)
         {
             std::uint16_t segment = 0;
-            std::uint16_t target_offset = 0;
+            std::uint32_t target_offset = 0;
 
             if (tokens.size() != 4 || tokens[2].text != ":" ||
                 !parse_word(tokens[1].text, segment))
             {
-                error = "Expected 'jmp far segment:offset' with two 16-bit numbers";
+                error = "Expected 'jmp far segment:offset' with a 16-bit segment";
                 return false;
             }
             if (is_label_reference(tokens[3]))
@@ -711,9 +711,9 @@ private:
                 return collect_absolute_instruction(instruction, tokens[3], "jmp far", segment,
                                                     cpu, bytes, absolute_fixups, error);
             }
-            if (!parse_word(tokens[3].text, target_offset))
+            if (!parse_dword(tokens[3].text, target_offset))
             {
-                error = "Expected a 16-bit far jump offset or label";
+                error = "Expected a far jump offset of at most 32 bits or a label";
                 set_error_location(instruction.filename(), tokens[3].span);
                 return false;
             }

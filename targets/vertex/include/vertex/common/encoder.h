@@ -48,7 +48,7 @@ struct RelativeOperand
 struct FarOperand
 {
     std::uint16_t segment;
-    std::uint16_t offset;
+    std::uint32_t offset;
 };
 
 struct AbsoluteMemoryOperand

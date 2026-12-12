@@ -6,7 +6,7 @@ Vertex is an experimental framework with interchangeable CPU, language, and
 grammar components. Its assembler, **kasm**, translates KASM (Ken's Assembly
 Language) to raw binary using a runtime-loaded CPU plugin. The x86 plugin can
 encode and decode short and near jumps in 16-, 32-, and 64-bit modes. It also
-supports immediate far jumps in 16-bit mode and software interrupts in all
+supports immediate far jumps in 16- and 32-bit modes and software interrupts in all
 three modes.
 
 Vertex provides the infrastructure for building assemblers, compilers, languages, grammars, and CPU plugins. Execution and emulation are outside the scope of the framework. Users targeting custom CPUs are responsible for providing their own testing, emulation, simulation, or hardware environment.
@@ -153,7 +153,7 @@ to see their bytes and decoded instructions.
 ### x86 control-register moves
 
 KASM encodes and decodes `mov` in both directions between `cr0`, `cr2`,
-or `cr3` and one of the eight legacy general-purpose registers. Use a
+`cr3`, or `cr4` and one of the eight legacy general-purpose registers. Use a
 32-bit general register in `code16` or `code32` and a 64-bit one in `code64`.
 
 | KASM mode | Read | Write |
@@ -170,6 +170,10 @@ See [control_registers.asm](examples/control_registers.asm). Run
 `ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_x86_control_moves_test$'`
 to see both directions in all three modes. The test checks exact bytes,
 decoded text, and rejection of invalid operands and byte sequences.
+
+`rdmsr` (`0F 32`) and `wrmsr` (`0F 30`) take no explicit operands in any
+x86 mode. Both use `ecx` to select the model-specific register and
+`edx:eax` to carry its value.
 
 ### x86 OR with an immediate
 
@@ -364,6 +368,7 @@ appear on its own line or before a statement.
 | `jmp near label` | 16-bit | `E9` + two bytes | Signed displacement from the end of the jump, `-32768` to `32767` |
 | `jmp near label` | 32- and 64-bit | `E9` + four bytes | Signed displacement from the end of the jump, `-2147483648` to `2147483647` |
 | `jmp far segment:offset` | 16-bit | `EA` + two offset bytes + two segment bytes | Explicit address with two unsigned 16-bit fields |
+| `jmp far segment:offset` | 32-bit | `EA` + four offset bytes + two segment bytes | Explicit address with an unsigned 16-bit selector and unsigned 32-bit offset |
 
 The x86 CPU passes its mode to both codecs. The plugin factory starts the CPU
 in 16-bit mode. In KASM source, put `code16`, `code32`, or `code64` on its
@@ -377,10 +382,11 @@ though its target appears under `code64`. For raw binary decoding, the caller
 supplies the mode at each boundary because a mode directive emits no marker.
 
 For a far jump, KASM passes a `FarOperand` to the encoder. The segment is a
-16-bit number. The offset can be a 16-bit number or a label whose address
-fits that field. Each field is written low byte first.
-For example, `jmp far 0x1234:0x5678` emits `EA 78 56 34 12` and decodes as
-`jmp far 4660:22136`.
+16-bit number. The numeric offset or resolved label address must fit the
+active mode's offset width. Each field is written low byte first. In
+`code16`, `jmp far 0x1234:0x5678` emits `EA 78 56 34 12` and decodes as
+`jmp far 4660:22136`. In `code32`, `jmp far 0x1234:0x89abcdef` emits
+`EA EF CD AB 89 34 12` and decodes as `jmp far 4660:2309737967`.
 
 Short and near jumps use the same label-fixup process.
 
@@ -498,8 +504,8 @@ jumps within the image keep the same displacement.
 
 An absolute label reference uses the origin plus the label's file offset.
 KASM accepts a bare label as a `db`, `dw`, `dd`, or `dq` operand, as the
-offset of a 16-bit far jump, or inside brackets for `lgdt` and `lidt` in
-`code16` or `code32`. Byte collection reserves space on the first pass.
+offset of a far jump in `code16` or `code32`, or inside brackets for `lgdt`
+and `lidt` in either mode. Byte collection reserves space on the first pass.
 It resolves data using the CPU's byte order and re-encodes instructions in
 their original modes. Undefined or out-of-range addresses report the
 reference location.
@@ -542,6 +548,15 @@ error code supplied by the CPU. The common handler reads the vector from
 produce `55 06 45` and `47 0D 45`, respectively, and exit with status `33`.
 CTest checks the image layout for both examples and adds boot checks when
 `qemu-system-i386` is available at CMake configure time.
+
+[paging_boot32.asm](examples/paging_boot32.asm) is a separate 512-byte BIOS
+boot sector that enables 32-bit paging. QEMU preloads the 8 KiB raw binary
+assembled from [paging32.asm](examples/paging32.asm) at physical address
+`0x1000`. The directory points to the page table at `0x2000`, which
+identity-maps the first 4 MiB and keeps the boot code at `0x7C00` mapped.
+The boot sector loads `CR3`, sets `CR0.PG`, then prints `PG` and exits QEMU
+with status `33`. See “Try 32-bit paging” in the
+[user manual](Vertex-KASM-User-Manual.pdf) for the commands.
 
 The x86 plugin encodes and decodes register `push` and `pop` for the eight
 legacy general-purpose registers at the active mode's stack operand width
@@ -642,7 +657,8 @@ ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_x86_mode_test$'
 
 The `kasm_code_modes_test` assembles [`examples/code_modes.asm`](examples/code_modes.asm)
 with the CLI and prints the bytes. The companion test checks diagnostics for
-extra operands and immediate far jumps in 32- and 64-bit modes.
+extra mode-directive operands, out-of-range far addresses, and immediate
+far jumps in `code64`.
 
 ```powershell
 ctest --test-dir build/windows-debug -C Debug -V -R '^kasm_code_modes(_errors)?_test$'
@@ -679,7 +695,7 @@ recognizes `CC` as `int3` and `CD` followed by an interrupt number as `int`.
 The `48` prefix selects the
 64-bit forms of `B8`–`BF`, `89`, and `8B`.
 Jump opcodes include `70`–`7F` (short conditional branches), `EB` (short jump),
-`E9` (mode-dependent near jump), and `EA` (far jump in 16-bit mode).
+`E9` (mode-dependent near jump), and `EA` (far jump in 16- and 32-bit modes).
 Relative jumps print a signed displacement. Far jumps print `segment:offset` in
 decimal. Each successful call writes one instruction and advances the byte
 offset. Unknown opcodes, truncated instructions, and end of input return
@@ -747,9 +763,9 @@ class, a registration macro, and a loader.
 
 | Kind | Base class | Registration macro | Loader | ABI |
 | --- | --- | --- | --- | ---: |
-| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 11 |
+| CPU | `Cpu` | `VERTEX_REGISTER_CPU` | `CpuLoader` | 12 |
 | Language | `Language` | `VERTEX_REGISTER_LANGUAGE` | `LanguageLoader` | 1 |
-| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 9 |
+| Grammar | `Grammar` | `VERTEX_REGISTER_GRAMMAR` | `GrammarLoader` | 10 |
 
 For example, a CPU plugin implements its register file, declares its default data
 endianness, and implements `reset()`:
@@ -798,7 +814,9 @@ in a form that can be passed back to `configure()`.
 CPU ABI **9** adds `MemoryOperand` to the shared `Operand` variant used by
 the encoder interface. CPU ABI **10** extends it with an optional index and
 scale. CPU ABI **11** adds `AbsoluteMemoryOperand` for absolute memory
-addresses. Rebuild CPU plugins against the updated headers.
+addresses. CPU ABI **12** and grammar ABI **10** widen the shared
+`FarOperand` offset to 32 bits. Rebuild CPU and grammar plugins against
+the updated headers.
 
 Grammar ABI **7** adds an optional `DebugMap *` output to the CPU-aware
 `Grammar::collect_bytes()` overload. Grammar ABI **8** adds the origin to

@@ -19,7 +19,7 @@
 #include "vertex/plugins/plugin.h"
 
 // Bump when the CPU plugin interface changes, including its encoder interface.
-#define VERTEX_CPU_PLUGIN_ABI_VERSION 11
+#define VERTEX_CPU_PLUGIN_ABI_VERSION 12
 
 VERTEX_DECLARE_PLUGIN_KIND(Cpu, cpu, "CPU", VERTEX_CPU_PLUGIN_ABI_VERSION)
 

@@ -60,19 +60,30 @@ bool rejects_near_jump(X86Cpu &cpu, std::int64_t displacement)
            bytes == Bytes{0x90};
 }
 
-bool check_far_jump(X86Cpu &cpu, bool supported)
+bool check_far_jump(X86Cpu &cpu, X86Mode mode)
 {
-    const Bytes expected{0xEA, 0x78, 0x56, 0x34, 0x12};
+    const bool wide = mode == X86Mode::Bits32;
+    const Bytes expected = wide ? Bytes{0xEA, 0xEF, 0xCD, 0xAB, 0x89, 0x34, 0x12}
+                                : Bytes{0xEA, 0x78, 0x56, 0x34, 0x12};
+    const std::uint32_t target = wide ? 0x89ABCDEF : 0x5678;
     Bytes bytes;
     const bool encoded = cpu.encoder()->encode(*cpu.register_file(), "jmp far",
-                                               {FarOperand{0x1234, 0x5678}}, bytes);
+                                               {FarOperand{0x1234, target}}, bytes);
     std::size_t offset = 0;
     std::string text = "unchanged";
     const bool decoded = cpu.decoder()->decode(*cpu.register_file(), expected, offset, text);
-    if (supported)
-        return encoded && bytes == expected && decoded && offset == expected.size() &&
-               text == "jmp far 4660:22136";
-    return !encoded && bytes.empty() && !decoded && offset == 0 && text == "unchanged";
+    if (mode == X86Mode::Bits64)
+        return !encoded && bytes.empty() && !decoded && offset == 0 && text == "unchanged";
+    if (!encoded || bytes != expected || !decoded || offset != expected.size() ||
+        text != "jmp far 4660:" + std::to_string(target))
+        return false;
+    std::cout << "Far jump: " << hex_bytes(bytes) << " -> " << text << '\n';
+
+    bytes.pop_back();
+    offset = 0;
+    text = "unchanged";
+    return !cpu.decoder()->decode(*cpu.register_file(), bytes, offset, text) &&
+           offset == 0 && text == "unchanged";
 }
 
 bool check_interrupts(X86Cpu &cpu)
@@ -1100,13 +1111,13 @@ int main(int argc, char **argv)
         }
         std::cout << mode.name << " example bytes: " << hex_bytes(assembly) << '\n';
 
-        const bool supports_far_jump = mode.mode == X86Mode::Bits16;
+        const bool supports_far_jump = mode.mode != X86Mode::Bits64;
         if (!near_jump_round_trip(cpu, -2, mode.negative_two) ||
             !near_jump_round_trip(cpu, -mode.limit, mode.minimum) ||
             !near_jump_round_trip(cpu, mode.limit - 1, mode.maximum) ||
             !rejects_near_jump(cpu, -mode.limit - 1) ||
             !rejects_near_jump(cpu, mode.limit) ||
-            !check_far_jump(cpu, supports_far_jump) ||
+            !check_far_jump(cpu, mode.mode) ||
             !check_interrupts(cpu) ||
             !check_descriptor_table_loads(cpu, mode.mode) ||
             !check_invalid_segment_moves(cpu, mode.mode) ||

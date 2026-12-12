@@ -40,9 +40,10 @@ file(WRITE "${fixture}" "format raw\norg 0x80\ncode16\nlgdt [target]\nlidt [targ
 check_output("${fixture}" "0f01169e000f011e9e00ea9e0008009e9e009e0000009e0000000000000090")
 
 file(WRITE "${fixture}" "format raw\norg 0x12345000\ncode32\nlgdt [target]\nlidt [target]\n"
-  "code16\ntarget:\nnop\n")
-set(wide "0f01150e5034120f011d0e50341290")
+  "jmp far 0x18:target\ncode16\ntarget:\nnop\n")
+set(wide "0f0115155034120f011d15503412ea15503412180090")
 check_output("${fixture}" "${wide}")
+message(STATUS "code32 far jump to a label across a mode switch: EA 15 50 34 12 18 00")
 
 function(check_rejection contents diagnostic)
   file(WRITE "${fixture}" "${contents}")
@@ -63,5 +64,7 @@ check_rejection("format raw\norg 0x100\ndb target\ntarget:\nnop\n"
   ":3:4: Absolute address out of range for label: target")
 check_rejection("format raw\norg 0x10000\njmp far 8:target\ntarget:\nnop\n"
   ":3:11: Absolute address out of range for label: target")
+check_rejection("format raw\norg 0x100000000\ncode32\njmp far 8:target\ntarget:\nnop\n"
+  ":4:11: Absolute address out of range for label: target")
 check_rejection("format raw\norg 0x100000000\ncode32\nlidt [target]\ntarget:\nnop\n"
   ":4:7: Absolute address out of range for label: target")
